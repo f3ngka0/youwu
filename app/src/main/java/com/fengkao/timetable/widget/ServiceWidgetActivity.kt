@@ -134,13 +134,19 @@ private fun WidgetBindingPage(id: Int, service: WidgetService, waterModel: Water
                 }
             }
             val phone = if (service == WidgetService.SHOWER) selectedPhone else accounts.first()
-            ServiceActionButton("绑定到此组件", Icons.Outlined.Check,
-                enabled = devices.any { it.first == selectedDevice } && phone in accounts, kind = kind, onClick = {
-                runCatching {
-                    widget.save(id, ServiceWidgetBinding(service, selectedDevice, phone))
-                    ServiceWidgetUpdater.update(context, id)
-                }.onSuccess { close() }.onFailure { error = it.message ?: "绑定失败，请重试" }
-            })
+            NativeGlowButton(
+                label = "绑定到此组件",
+                icon = Icons.Outlined.Check,
+                enabled = devices.any { it.first == selectedDevice } && phone in accounts,
+                brush = kind.buttonBrush,
+                contentColor = kind.buttonText,
+                onClick = {
+                    runCatching {
+                        widget.save(id, ServiceWidgetBinding(service, selectedDevice, phone))
+                        ServiceWidgetUpdater.update(context, id)
+                    }.onSuccess { close() }.onFailure { error = it.message ?: "绑定失败，请重试" }
+                },
+            )
             TextButton(onClick = { showService = true }) { Text("账户与设备设置") }
         }
         ServiceMessage(error, true)
@@ -202,7 +208,7 @@ private fun WidgetControlPage(id: Int, binding: ServiceWidgetBinding, operation:
     val name = if (isShower) ss.devices.firstOrNull { it.sn == binding.deviceId }?.name
         else ws.devices.firstOrNull { it.id == binding.deviceId }?.name
     LifePage {
-        LifeHeader(if (isShower) "洗澡" else "喝水", "桌面组件", if (isShower) Icons.Outlined.Shower else Icons.Outlined.WaterDrop, kind)
+        NativeTopBar(if (isShower) "洗澡" else "喝水", subtitle = "桌面组件")
         LifeCard {
             Text(name ?: binding.deviceId, color = InkDark, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
             if (isShower) Text(showerAccountDisplayName(binding.accountPhone, ss.accountNotes[binding.accountPhone]), color = InkGray, fontSize = 14.sp)

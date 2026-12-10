@@ -40,9 +40,10 @@ class TimetableApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
-        // 进程刚起来时把笔记提醒排上：闹钟被系统清掉（强停/重启）后也能恢复
-        // 读的是几十条的小 JSON，仍放后台线程，避免拖慢冷启动首帧
-        Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
+        // 仅当存在本地笔记文件时才恢复提醒闹钟，避免冷启动白读 JSON 与调用 AlarmManager
+        if (java.io.File(filesDir, "course_notes.json").exists()) {
+            Thread { runCatching { com.fengkao.timetable.notify.NoteReminders.reschedule(this) } }.start()
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {

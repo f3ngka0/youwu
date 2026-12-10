@@ -54,15 +54,11 @@ object KlcxkjSigner {
      * @return 32 位小写 hex 签名；参数不合法时返回 null
      */
     fun signParams(sessionKey: String, raw: String): String? {
-        if (sessionKey.isEmpty()) {
-            BleLog.w("签名被拒：sessionKey 为空")
-            return null
-        }
+        if (sessionKey.isEmpty()) return null
         return try {
             val inner = md5Hex(raw + "&key=" + sessionKey)
             md5Hex(inner + OUTER_KEY)
-        } catch (t: Throwable) {
-            BleLog.e("签名失败", t)
+        } catch (_: Throwable) {
             null
         }
     }

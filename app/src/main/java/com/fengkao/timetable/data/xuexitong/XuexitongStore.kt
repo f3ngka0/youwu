@@ -10,6 +10,12 @@ class XuexitongStore(context: Context) {
 
     private val prefs = context.getSharedPreferences("xuexitong_account", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val noticeListSerializer = ListSerializer(XuexitongNotice.serializer())
+    @Volatile private var cachedCookies: String? = null
+    @Volatile private var cachedNotices: List<XuexitongNotice>? = null
+    @Volatile private var cachedLocalRead: Set<String>? = null
+    @Volatile private var cachedArchived: Set<String>? = null
+    @Volatile private var cachedDoneTasks: Set<String>? = null
 
     fun phone(): String = prefs.getString(KEY_PHONE, "").orEmpty()
 
@@ -33,61 +39,94 @@ class XuexitongStore(context: Context) {
                 .remove(KEY_LAST_FETCH)
         }
         check(editor.commit()) { "学习通登录信息保存失败，请重试" }
+        cachedCookies = cookiesJson
+        if (changed) {
+            cachedNotices = emptyList()
+            cachedLocalRead = emptySet()
+            cachedArchived = emptySet()
+            cachedDoneTasks = emptySet()
+        }
     }
 
-    fun cookies(): String = prefs.getString(KEY_COOKIES, null)
-        ?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
-        .orEmpty()
+    fun cookies(): String {
+        cachedCookies?.let { return it }
+        val dec = prefs.getString(KEY_COOKIES, null)
+            ?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
+            .orEmpty()
+        cachedCookies = dec
+        return dec
+    }
 
     fun saveCookies(cookiesJson: String) {
+        cachedCookies = cookiesJson
         prefs.edit()
             .putString(KEY_COOKIES, runCatching { Crypto.encrypt(cookiesJson) }.getOrDefault(""))
             .apply()
     }
 
-    fun notices(): List<XuexitongNotice> = runCatching {
-        json.decodeFromString(
-            ListSerializer(XuexitongNotice.serializer()),
-            prefs.getString(KEY_NOTICES, "[]").orEmpty(),
-        )
-    }.getOrDefault(emptyList())
+    fun notices(): List<XuexitongNotice> {
+        cachedNotices?.let { return it }
+        val list = runCatching {
+            json.decodeFromString(
+                noticeListSerializer,
+                prefs.getString(KEY_NOTICES, "[]").orEmpty(),
+            )
+        }.getOrDefault(emptyList())
+        cachedNotices = list
+        return list
+    }
 
     fun saveNotices(notices: List<XuexitongNotice>) {
+        val trimmed = notices.take(200)
+        cachedNotices = trimmed
         val encoded = runCatching {
-            json.encodeToString(ListSerializer(XuexitongNotice.serializer()), notices.take(200))
+            json.encodeToString(noticeListSerializer, trimmed)
         }.getOrDefault("[]")
         prefs.edit().putString(KEY_NOTICES, encoded).apply()
     }
 
-    fun localReadIds(): Set<String> =
-        prefs.getStringSet(KEY_LOCAL_READ, emptySet()).orEmpty().toSet()
+    fun localReadIds(): Set<String> {
+        cachedLocalRead?.let { return it }
+        val set = prefs.getStringSet(KEY_LOCAL_READ, emptySet()).orEmpty().toSet()
+        cachedLocalRead = set
+        return set
+    }
 
     fun markLocallyRead(ids: Collection<String>) {
         if (ids.isEmpty()) return
         val merged = localReadIds().toMutableSet().apply { addAll(ids) }
-        // 只保留仍存在的通知，避免集合无限增长。
         val known = notices().mapTo(mutableSetOf()) { it.id }
         merged.retainAll(known + ids)
+        cachedLocalRead = merged.toSet()
         prefs.edit().putStringSet(KEY_LOCAL_READ, merged).apply()
     }
 
     /** 归档：不再出现在默认列表，但仍保留在「归档」筛选里可还原。 */
-    fun archivedIds(): Set<String> = prefs.getStringSet(KEY_ARCHIVED, emptySet()).orEmpty().toSet()
+    fun archivedIds(): Set<String> {
+        cachedArchived?.let { return it }
+        val set = prefs.getStringSet(KEY_ARCHIVED, emptySet()).orEmpty().toSet()
+        cachedArchived = set
+        return set
+    }
 
     fun setArchived(ids: Collection<String>) {
         val known = notices().mapTo(mutableSetOf()) { it.id }
         val kept = ids.toSet().filterTo(mutableSetOf()) { it in known }
+        cachedArchived = kept.toSet()
         prefs.edit().putStringSet(KEY_ARCHIVED, kept).apply()
     }
 
-    /**
-     * 已完成的待办：只存合并后待办的稳定 key（同一作业的多条提醒共用一个 key），
-     * 这样重新抓取、提醒数量变化都不会把「已完成」状态弄丢。
-     */
-    fun doneTaskKeys(): Set<String> = prefs.getStringSet(KEY_DONE_TASKS, emptySet()).orEmpty().toSet()
+    fun doneTaskKeys(): Set<String> {
+        cachedDoneTasks?.let { return it }
+        val set = prefs.getStringSet(KEY_DONE_TASKS, emptySet()).orEmpty().toSet()
+        cachedDoneTasks = set
+        return set
+    }
 
     fun setDoneTaskKeys(keys: Collection<String>) {
-        prefs.edit().putStringSet(KEY_DONE_TASKS, keys.toSet()).apply()
+        val set = keys.toSet()
+        cachedDoneTasks = set
+        prefs.edit().putStringSet(KEY_DONE_TASKS, set).apply()
     }
 
     fun baselineDone(): Boolean = prefs.getBoolean(KEY_BASELINE_DONE, false)
@@ -115,6 +154,11 @@ class XuexitongStore(context: Context) {
     }
 
     fun clear() {
+        cachedCookies = ""
+        cachedNotices = emptyList()
+        cachedLocalRead = emptySet()
+        cachedArchived = emptySet()
+        cachedDoneTasks = emptySet()
         prefs.edit().clear().apply()
     }
 

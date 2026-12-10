@@ -18,10 +18,10 @@
     android:viewportHeight="108">
 
     <group
-        android:translateX="18.16"
-        android:translateY="18.16"
-        android:scaleX="0.07"
-        android:scaleY="0.07">
+        android:translateX="32.5"
+        android:translateY="32.5"
+        android:scaleX="0.042"
+        android:scaleY="0.042">
 
         <!-- 学校穹顶 -->
         <path
@@ -43,9 +43,9 @@
             android:fillColor="#FFFFFFFF"
             android:pathData="M410,318 L614,318 L614,450 L410,450 Z" />
 
-        <!-- 门脸窗户（蓝，同背景色） -->
+        <!-- 门脸窗户（纯黑，同背景色） -->
         <path
-            android:fillColor="#FF174B8E"
+            android:fillColor="#FF000000"
             android:pathData="M442,380 c0,-18,12,-32,28,-32 s28,14,28,32 v42 h-56 v-42 Z m84,0 c0,-18,12,-32,28,-32 s28,14,28,32 v42 h-56 v-42 Z" />
 
         <!-- 日历主体（210,430 604×440 r52） -->
@@ -61,15 +61,15 @@
             android:fillColor="#FFFFFFFF"
             android:pathData="M722,402 A24,24 0 0 1 746,426 L746,470 A24,24 0 0 1 722,494 A24,24 0 0 1 698,470 L698,426 A24,24 0 0 1 722,402 Z" />
 
-        <!-- 课表块 ×3（蓝，同背景色，170×64 r20） -->
+        <!-- 课表块 ×3（纯黑，同背景色，170×64 r20） -->
         <path
-            android:fillColor="#FF174B8E"
+            android:fillColor="#FF000000"
             android:pathData="M300,560 L430,560 A20,20 0 0 1 450,580 L450,604 A20,20 0 0 1 430,624 L300,624 A20,20 0 0 1 280,604 L280,580 A20,20 0 0 1 300,560 Z" />
         <path
-            android:fillColor="#FF174B8E"
+            android:fillColor="#FF000000"
             android:pathData="M594,650 L724,650 A20,20 0 0 1 744,670 L744,694 A20,20 0 0 1 724,714 L594,714 A20,20 0 0 1 574,694 L574,670 A20,20 0 0 1 594,650 Z" />
         <path
-            android:fillColor="#FF174B8E"
+            android:fillColor="#FF000000"
             android:pathData="M425,750 L555,750 A20,20 0 0 1 575,770 L575,794 A20,20 0 0 1 555,814 L425,814 A20,20 0 0 1 405,794 L405,770 A20,20 0 0 1 425,750 Z" />
     </group>
 </vector>

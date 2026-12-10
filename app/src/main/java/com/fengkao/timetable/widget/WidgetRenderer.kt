@@ -1,16 +1,26 @@
 package com.fengkao.timetable.widget
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import androidx.core.content.res.ResourcesCompat
 import com.fengkao.timetable.R
+import com.fengkao.timetable.widget.service.WidgetService
+import kotlin.math.roundToInt
+import java.time.LocalDate
 
 /**
- * 渲染器（1:1 设计稿终版）：白卡 + 六态同源配色 + 确定性环形计时器 + 省略号规避阶梯。
- * 省略号规避：课程名一级信息绝不硬截断，牺牲顺序 = 间距 → 教室缩写 → 课名缩字 → 课名简称 →
- * 最后才省略且保底 ≥4 字；全部由真实文本测量驱动（WidgetText）。
+ * Nothing OS 点阵工业风桌面小组件渲染器：
+ * - 深色对应深炭黑 #0D0D0F、浅色对应纯净白 #FFFFFF
+ * - 核心指标使用 ROND=100 + wght=900 圆润加粗 Doto 点阵字体位图与单圆点时刻
+ * - 14 格圆点时间标尺仅在「正在上课 / 即将上课 / 课间」等有进度可走的状态绘制
+ * - 状态词为 Space Mono 全大写极小字，三级灰
  */
 object WidgetRenderer {
 
@@ -32,212 +42,96 @@ object WidgetRenderer {
             }
         }
         val st = snap.status
-        val emptyState = st.tone == WidgetTone.IDLE && st.kind != WidgetStatus.Kind.NO_DATA
-        val stl = styleFor(st.tone)
-        val strong = context.color(stl.strong)
-        // 与文本 px 测量同单位（sp→px 经 scaledDensity）
-        val leftWidth = if (medium) (widthDp - 49) * 0.75f / 1.75f else (widthDp - 28).toFloat()
-        val contentW = leftWidth.coerceAtLeast(60f) * context.resources.displayMetrics.density
+        val emptyState = st.bigNumber.isNullOrBlank()
+        val totalW = if (widthDp > 0) widthDp else if (medium) 330 else 172
+        val leftSlotDp = if (medium) {
+            ((totalW - 32) * 0.44f - 12f).roundToInt().coerceAtLeast(106)
+        } else {
+            (totalW - 32).coerceAtLeast(106)
+        }
 
-        // ---- 状态徽章 + 天气（同基线） ----
+        // ---- 顶行：红点/静圈状态标识 + 等宽状态词 + 天气点阵图标 ----
+        views.setImageViewBitmap(R.id.status_dot, statusDotBitmap(context, st.isLive))
         views.setTextViewText(R.id.status_label, st.label)
-        views.setTextColor(R.id.status_label, strong)
-        views.setInt(R.id.label_chip, "setBackgroundResource", stl.badge)
+        views.setTextColor(R.id.status_label, context.color(R.color.w_text3))
+
         views.setViewVisibility(R.id.weather_icon, if (weather != null) View.VISIBLE else View.GONE)
         views.setViewVisibility(R.id.weather_text, if (weather != null) View.VISIBLE else View.GONE)
-        if (weather != null) views.setTextViewText(R.id.weather_text, "${weather.temp}°")
-
-        // ---- 倒计时（徽章行下）：小标签 + 大数字（AutoSize：两位 36/32、三位 30/27、时刻 27/24） ----
-        val big = st.bigNumber.orEmpty()
-        views.setViewVisibility(R.id.big_row, if (big.isBlank()) View.GONE else View.VISIBLE)
-        if (big.isNotBlank()) {
-            views.setTextViewText(R.id.prefix_text, st.prefix)
-            views.setViewVisibility(R.id.prefix_text, if (st.prefix.isNullOrBlank()) View.GONE else View.VISIBLE)
-            views.setTextColor(R.id.prefix_text, context.color(R.color.w_text3))
-            views.setTextViewText(R.id.big_text, big)
-            views.setTextColor(R.id.big_text, context.color(stl.num))
-            val bigSp = when {
-                big.length <= 2 -> if (medium) 32f else 36f
-                big.length == 3 -> if (medium) 27f else 30f
-                else -> if (medium) 24f else 27f
-            }
-            views.setTextViewTextSize(R.id.big_text, TypedValue.COMPLEX_UNIT_SP, bigSp)
-            views.setTextViewText(R.id.unit_text, st.unit)
+        if (weather != null) {
+            views.setImageViewBitmap(R.id.weather_icon, weatherDotBitmap(context, weather.code))
+            views.setTextViewText(R.id.weather_text, "${weather.temp}°")
         }
 
-        // ---- 标题行（省略号规避阶梯）+ 教室行（所有分支显式复位，杜绝上次状态残留） ----
-        val countdown = st.tone == WidgetTone.NEXT || st.tone == WidgetTone.SOON
-        val room = st.place.orEmpty()
-        val titleSp = if (medium) 15f else 16f
-        // 先全部复位（教室行已由 room_line 统一承担，📍 定位针行已删除）
+        // ---- 主内容区：点阵倒计时/单点时刻 + 14 格进度标尺 + 课程名/教室 ----
         views.setViewVisibility(R.id.content_course, if (emptyState) View.GONE else View.VISIBLE)
-        views.setViewVisibility(R.id.room_line, View.GONE)
-        views.setViewVisibility(R.id.place_tv, View.GONE)
-        views.setViewVisibility(R.id.place_sep, View.GONE)
-        views.setViewVisibility(R.id.name_row, if (emptyState) View.GONE else View.VISIBLE)
-        if (countdown) {
-            if (medium) {
-                // 4×2：「预计上课」框已移除，课名独占 + 教室独立行（与 2×2 的教室显示一致）
-                val nameF = st.title
-                val nameS = st.titleShort ?: st.title
-                var text = nameF
-                var sp = 15f
-                when {
-                    WidgetText.width(context, nameF, 15f, true) <= contentW -> Unit
-                    WidgetText.width(context, nameF, 13f, true) <= contentW -> sp = 13f
-                    WidgetText.width(context, nameS, 15f, true) <= contentW -> text = nameS
-                    else -> {
-                        text = WidgetText.ellipsize(context, nameF, 13f, contentW, minChars = 4, bold = true)
-                        sp = 13f
-                    }
-                }
-                views.setTextViewText(R.id.course_name, text)
-                views.setTextViewTextSize(R.id.course_name, TypedValue.COMPLEX_UNIT_SP, sp)
-                if (room.isNotBlank()) {
-                    views.setTextViewText(R.id.room_line, room)
-                    views.setViewVisibility(R.id.room_line, View.VISIBLE)
-                }
-            } else {
-                // 2×2：课名独占 + 教室独立行（副标题在课程名下方，不与课名同行）
-                val roomSp = 12f
-                val roomW = WidgetText.width(context, room, roomSp)
-                val aloneSp = 17f
-                val nameF = st.title
-                val nameS = st.titleShort ?: st.title
+        views.setViewVisibility(R.id.content_empty, if (emptyState) View.VISIBLE else View.GONE)
 
-                val fitsAlone = { n: String, sp: Float -> WidgetText.width(context, n, sp, true) <= contentW }
-
-                val text: String
-                val chosenSp: Float
-                when {
-                    fitsAlone(nameF, aloneSp) -> {
-                        text = nameF; chosenSp = aloneSp
-                    }
-                    else -> {
-                        // 缩字 → 简称 → 保底省略（≥4 字）
-                        var chosen: String? = null
-                        var sp = aloneSp
-                        for (cand in listOf(aloneSp - 1, aloneSp - 2)) {
-                            if (fitsAlone(nameF, cand)) {
-                                chosen = nameF; sp = cand; break
-                            }
-                        }
-                        if (chosen == null) {
-                            for (cand in listOf(aloneSp, aloneSp - 1, aloneSp - 2)) {
-                                if (fitsAlone(nameS, cand)) {
-                                    chosen = nameS; sp = cand; break
-                                }
-                            }
-                        }
-                        text = chosen
-                            ?: WidgetText.ellipsize(context, nameF, 13f, contentW, minChars = 4, bold = true)
-                        chosenSp = if (chosen == null) 13f else sp
-                    }
-                }
-                views.setTextViewText(R.id.course_name, text)
-                views.setTextViewTextSize(R.id.course_name, TypedValue.COMPLEX_UNIT_SP, chosenSp)
-                if (room.isNotBlank()) {
-                    views.setTextViewText(R.id.room_line, room)
-                    views.setViewVisibility(R.id.room_line, View.VISIBLE)
-                }
-                views.setViewVisibility(R.id.place_tv, View.GONE)
-                views.setViewVisibility(R.id.place_sep, View.GONE)
-            }
+        if (emptyState) {
+            views.setImageViewBitmap(R.id.empty_moon, moonDotBitmap(context))
+            views.setTextViewText(R.id.empty_title, st.title)
         } else {
+            val big = st.bigNumber.orEmpty()
+            views.setImageViewBitmap(
+                R.id.big_clock_img,
+                bigClockBitmap(
+                    context = context,
+                    text = big,
+                    unit = st.unit,
+                    isFullClock = st.isFullClock,
+                    medium = medium,
+                    maxWidthDp = leftSlotDp,
+                    useDotFont = snap.useDotFont,
+                ),
+            )
+
+            // 标尺仅在有进度可走的状态绘制；空态 / 明日预告 / 假期 / 未同步一律不画
+            val rulerVisible = st.isLive && st.kind in setOf(
+                WidgetStatus.Kind.COUNTDOWN,
+                WidgetStatus.Kind.IN_CLASS,
+                WidgetStatus.Kind.COURSE_GAP,
+            )
+            views.setViewVisibility(R.id.dot_ruler_img, if (rulerVisible) View.VISIBLE else View.GONE)
+            if (rulerVisible) {
+                views.setImageViewBitmap(
+                    R.id.dot_ruler_img,
+                    dotRulerBitmap(
+                        context = context,
+                        progress = st.dayProgress,
+                        isLive = st.isLive,
+                        widthDp = leftSlotDp,
+                        useDotFont = snap.useDotFont,
+                    ),
+                )
+            }
+
+            val contentW = leftSlotDp * context.resources.displayMetrics.density
+            val baseSp = if (medium) 14.5f else 15f
             val nameF = st.title
             val nameS = st.titleShort ?: st.title
-            val fullSp = if (medium) 15f else 16f
-            val text = when {
-                WidgetText.width(context, nameF, fullSp, true) <= contentW -> nameF
-                WidgetText.width(context, nameF, fullSp - 2f, true) <= contentW -> {
-                    views.setTextViewTextSize(R.id.course_name, TypedValue.COMPLEX_UNIT_SP, fullSp - 2f)
-                    nameF
-                }
-                WidgetText.width(context, nameS, fullSp, true) <= contentW -> nameS
-                else -> WidgetText.ellipsize(context, nameF, fullSp - 2f, contentW.toFloat(), minChars = 4, bold = true)
+            val (chosenName, chosenSp) = when {
+                WidgetText.width(context, nameF, baseSp, true) <= contentW -> nameF to baseSp
+                WidgetText.width(context, nameF, baseSp - 1.5f, true) <= contentW -> nameF to (baseSp - 1.5f)
+                WidgetText.width(context, nameS, baseSp, true) <= contentW -> nameS to baseSp
+                else -> WidgetText.ellipsize(context, nameF, baseSp - 1.5f, contentW, minChars = 4, bold = true) to (baseSp - 1.5f)
             }
-            views.setTextViewText(R.id.course_name, text)
-            views.setTextViewTextSize(R.id.course_name, TypedValue.COMPLEX_UNIT_SP, fullSp)
-            if (!emptyState && room.isNotBlank()) {
-                views.setTextViewText(R.id.room_line, room)
-                views.setViewVisibility(R.id.room_line, View.VISIBLE)
-            }
-        }
-        views.setTextColor(R.id.course_name, context.color(R.color.w_text))
+            views.setTextViewText(R.id.course_name, chosenName)
+            views.setTextViewTextSize(R.id.course_name, TypedValue.COMPLEX_UNIT_SP, chosenSp)
 
-        // ---- 第二行（已下课=刚结束课名；课程已结束=辛苦啦！+礼花） ----
-        val sub = st.subTitle.orEmpty()
-        views.setTextViewText(R.id.sub_title, sub)
-        views.setViewVisibility(R.id.sub_row, if (sub.isBlank()) View.GONE else View.VISIBLE)
-        views.setViewVisibility(
-            R.id.celebrate,
-            if (st.kind == WidgetStatus.Kind.DAY_OVER) View.VISIBLE else View.GONE,
-        )
-
-        // ---- 今天无课空状态 ----
-        views.setViewVisibility(R.id.content_empty, if (emptyState) View.VISIBLE else View.GONE)
-        if (emptyState) {
-            views.setTextViewText(R.id.rest_text, st.restText ?: "好好休息一下吧")
+            val room = st.place.orEmpty()
+            views.setViewVisibility(R.id.room_line, if (room.isBlank()) View.GONE else View.VISIBLE)
+            if (room.isNotBlank()) views.setTextViewText(R.id.room_line, room)
         }
 
-        // ---- 底部状态胶囊（文案颜色按状态语义）+ 确定性进度环 ----
-        val cardLabel = st.cardLabel.orEmpty()
-        val cardMain = st.cardMain.orEmpty()
-        val cardPost = st.cardPost.orEmpty()
-        // 「下一节课 / 即将上课 / 已下课」态：底部框（含进度环）整体移除，
-        // 已下课改由「课名 + 教室」两行呈现，下一节课改由课名下方教室行呈现
-        val hideCard = st.tone == WidgetTone.NEXT || st.tone == WidgetTone.SOON || st.tone == WidgetTone.DONE
-        views.setViewVisibility(
-            R.id.status_card,
-            if (cardLabel.isBlank() || hideCard) View.GONE else View.VISIBLE,
-        )
-        if (cardLabel.isNotBlank() && !hideCard) {
-            views.setInt(R.id.status_card, "setBackgroundResource", stl.soft)
-            views.setTextViewText(R.id.card_label, cardLabel)
-            views.setTextViewText(R.id.card_main, cardMain)
-            views.setTextViewText(R.id.card_post, cardPost)
-            when (st.tone) {
-                WidgetTone.ACTIVE -> {
-                    views.setTextViewTextSize(R.id.card_label, TypedValue.COMPLEX_UNIT_SP, 9f)
-                    views.setTextColor(R.id.card_label, context.color(R.color.w_text3))
-                }
-                else -> {
-                    // 其余态：#49454F / 500
-                    views.setTextViewTextSize(R.id.card_label, TypedValue.COMPLEX_UNIT_SP, if (medium) 10f else 11f)
-                    views.setTextColor(R.id.card_label, context.color(R.color.w_text2))
-                }
-            }
-            views.setViewVisibility(R.id.card_main, if (cardMain.isBlank()) View.GONE else View.VISIBLE)
-            views.setTextColor(R.id.card_main, strong)
-            views.setViewVisibility(R.id.card_post, if (cardPost.isBlank()) View.GONE else View.VISIBLE)
-            views.setTextColor(R.id.card_post, context.color(R.color.w_text3))
-
-            // 2×2 / 4×2 均展示进度环（位图尺寸与各自布局框一致）
-            views.setImageViewBitmap(
-                R.id.w_ring,
-                ringBitmap(context, st.tone, st.ringProgress, if (medium) 34 else 40),
-            )
-            views.setImageViewResource(R.id.ring_icon, ringIconFor(st.tone))
-            views.setInt(R.id.ring_icon, "setColorFilter", strong)
-        }
+        // ---- 4×2 右栏：7 点周条 + 极小 W7；今日/明日精简列表 ----
         if (medium) {
-            // ---- 右栏：今日课程 / 明日课程 ----
-            val useTomorrow = snap.today.isEmpty() && snap.tomorrow.isNotEmpty()
+            val useTomorrow = snap.today.isEmpty() || (st.kind == WidgetStatus.Kind.DAY_OVER && snap.tomorrow.isNotEmpty())
             val items = if (useTomorrow) snap.tomorrow else snap.today
-            views.setTextViewText(
-                R.id.right_header,
-                when {
-                    snap.today.isNotEmpty() -> "今日课程"
-                    useTomorrow -> snap.tomorrowLabel
-                    st.kind == WidgetStatus.Kind.VACATION -> "假期中"
-                    else -> "今日课程"
-                },
-            )
-            views.setTextColor(
-                R.id.right_header,
-                context.color(if (st.kind == WidgetStatus.Kind.DAY_OVER) R.color.w_orange else R.color.w_text2),
-            )
-            views.setTextViewText(R.id.count_text, "${items.size} 节")
+
+            views.setImageViewBitmap(R.id.week_strip, weekStripBitmap(context, LocalDate.now().dayOfWeek.value - 1))
+            val weekNo = parseWeekNo(snap.weekLabel)
+            views.setViewVisibility(R.id.week_label, if (weekNo > 0) View.VISIBLE else View.GONE)
+            if (weekNo > 0) views.setTextViewText(R.id.week_label, "W$weekNo")
+
             if (items.isEmpty()) {
                 views.setViewVisibility(R.id.today_rows, View.GONE)
                 views.setViewVisibility(R.id.today_empty, View.VISIBLE)
@@ -248,11 +142,10 @@ object WidgetRenderer {
             } else {
                 views.setViewVisibility(R.id.today_rows, View.VISIBLE)
                 views.setViewVisibility(R.id.today_empty, View.GONE)
-                bindCourseList(context, views, items, st, useTomorrow, widthDp)
+                bindCourseList(context, views, items, st, useTomorrow, totalW)
             }
         }
 
-        // ---- 交互：整体开 App；课名开详情 ----
         views.setOnClickPendingIntent(android.R.id.background, WidgetClicks.openApp(context))
         st.courseKey?.let {
             views.setOnClickPendingIntent(R.id.course_name, WidgetClicks.openCourse(context, it))
@@ -260,28 +153,19 @@ object WidgetRenderer {
         return views
     }
 
-    /**
-     * 今日课程行：28dp 固定标记槽（时间列全行对齐）；当前/即将行状态浅底胶囊+主色实心圆白▶+全行主色；
-     * 结束行灰描边对勾圈+文字降灰。课名 AutoSize 13→12→11 保底 44dp，教室缩写右对齐优先被压缩。
-     */
     private fun bindCourseList(
         context: Context,
         views: RemoteViews,
         items: List<WidgetCourse>,
         st: WidgetStatus,
         useTomorrow: Boolean,
-        widthDp: Int,
+        totalWidthDp: Int,
     ) {
         val shown = windowAround(items, maxRows = 4)
-        val allDone = st.kind == WidgetStatus.Kind.DAY_OVER
+        val allDone = !useTomorrow && st.kind == WidgetStatus.Kind.DAY_OVER
         val highlightKey = if (!useTomorrow && !allDone) st.courseKey else null
-        val hlRes = styleFor(st.tone).rowHl
-        val hlColor = context.color(styleFor(st.tone).strong)
-        val rightCol = ((widthDp - 47).coerceAtLeast(60) / 1.75f) * context.resources.displayMetrics.density
-        // 行内固定开销：标记槽 16dp + 时间左边距 4dp + 时间列(tnum 等宽，wrap 实测约 34dp)
-        // + 课名左边距 5dp = 59dp；再扣行自身 paddingRight 8dp → 67dp。
-        // 时间列 wrap_content + tnum：各 "HH:mm" 等宽且完整显示，起点固定 → 全行平齐。
-        val nameAvail = (rightCol - dp(context, 67)).coerceAtLeast(dp(context, 44))
+        val rightColPx = ((totalWidthDp - 32) * 0.56f - 6f).coerceAtLeast(110f) * context.resources.displayMetrics.density
+        val nameAvail = (rightColPx - dp(context, 62)).coerceAtLeast(dp(context, 48))
 
         for (i in 0 until 4) {
             val rowId = ROW_IDS[i]
@@ -294,42 +178,40 @@ object WidgetRenderer {
             val highlighted = c.key == highlightKey
             val finished = allDone || (!highlighted && c.state == WidgetCourse.PAST)
 
-            // 28dp 固定标记槽：三选一，全部槽内居中 → 时间列左边缘全行对齐
-            views.setViewVisibility(PLAY_IDS[i], if (highlighted) View.VISIBLE else View.GONE)
-            views.setViewVisibility(TRI_IDS[i], if (highlighted) View.VISIBLE else View.GONE)
-            views.setViewVisibility(CHECK_IDS[i], if (finished) View.VISIBLE else View.GONE)
-            views.setViewVisibility(DOT_IDS[i], if (!highlighted && !finished) View.VISIBLE else View.GONE)
-            if (!highlighted && !finished) {
-                views.setInt(DOT_IDS[i], "setColorFilter", context.color(DOT_COLORS[i % 4]))
+            val markerKind = when {
+                highlighted -> MarkerKind.ACTIVE
+                finished -> MarkerKind.PAST
+                else -> MarkerKind.FUTURE
             }
-            if (highlighted) views.setInt(PLAY_IDS[i], "setColorFilter", hlColor)
-
+            views.setImageViewBitmap(DOT_IDS[i], rowMarkerBitmap(context, markerKind))
             views.setTextViewText(TIME_IDS[i], c.start.toString())
 
-            // 课名：flex 全宽；AutoSize 13→12→11 保底 44dp（教室列已按需求移除，宽度全给课名）
             var nameText = c.name
-            var nameSp = 13f
-            if (WidgetText.width(context, nameText, nameSp) > nameAvail) nameSp = 12f
+            var nameSp = 12f
             if (WidgetText.width(context, nameText, nameSp) > nameAvail) {
                 val short = c.nameShort
                 nameText = if (WidgetText.width(context, short, nameSp) <= nameAvail) short
-                else WidgetText.ellipsize(context, nameText, nameSp, nameAvail, minChars = 4)
+                else WidgetText.ellipsize(context, nameText, 11f, nameAvail, minChars = 4)
+                if (WidgetText.width(context, nameText, nameSp) > nameAvail) nameSp = 11f
             }
             views.setTextViewText(NAME_IDS[i], nameText)
             views.setTextViewTextSize(NAME_IDS[i], TypedValue.COMPLEX_UNIT_SP, nameSp)
 
-            if (highlighted) {
-                views.setTextColor(TIME_IDS[i], hlColor)
-                views.setTextColor(NAME_IDS[i], hlColor)
-            } else {
-                views.setTextColor(TIME_IDS[i], context.color(R.color.w_text2))
-                views.setTextColor(NAME_IDS[i], context.color(R.color.w_text))
+            val nameColor = when {
+                finished -> context.color(R.color.w_text3)
+                else -> context.color(R.color.w_text)
             }
+            val timeColor = when {
+                finished -> context.color(R.color.w_text3)
+                highlighted -> context.color(R.color.w_text)
+                else -> context.color(R.color.w_text2)
+            }
+            views.setTextColor(NAME_IDS[i], nameColor)
+            views.setTextColor(TIME_IDS[i], timeColor)
             views.setOnClickPendingIntent(rowId, WidgetClicks.openCourse(context, c.key))
         }
     }
 
-    /** ≤4 行全量展示；更多时围绕「当前/即将」取窗口，尽量保留一节已上过的课 */
     private fun windowAround(items: List<WidgetCourse>, maxRows: Int): List<WidgetCourse> {
         if (items.size <= maxRows) return items
         val focus = items.indexOfFirst { it.state != WidgetCourse.PAST }
@@ -338,58 +220,398 @@ object WidgetRenderer {
         return items.subList(start, start + maxRows)
     }
 
-    private data class Style(val strong: Int, val soft: Int, val badge: Int, val rowHl: Int, val num: Int)
+    private val bitmapCache = android.util.LruCache<String, Bitmap>(32)
 
-    private fun styleFor(tone: WidgetTone): Style = when (tone) {
-        WidgetTone.NEXT -> Style(R.color.w_orange, R.drawable.w_soft_orange, R.drawable.w_badge_orange, R.drawable.w_row_hl_orange, R.color.w_orange)
-        WidgetTone.SOON -> Style(R.color.w_blue, R.drawable.w_soft_blue, R.drawable.w_badge_blue, R.drawable.w_row_hl_blue, R.color.w_blue_num)
-        WidgetTone.ACTIVE -> Style(R.color.w_green, R.drawable.w_soft_green, R.drawable.w_badge_green, R.drawable.w_row_hl_green, R.color.w_green)
-        WidgetTone.DONE -> Style(R.color.w_purple, R.drawable.w_soft_purple, R.drawable.w_badge_purple, R.drawable.w_row_hl_green, R.color.w_purple)
-        WidgetTone.IDLE -> Style(R.color.w_gray, R.drawable.w_soft_gray, R.drawable.w_badge_gray, R.drawable.w_row_hl_green, R.color.w_gray)
+    private inline fun cachedBitmap(context: Context, key: String, build: () -> Bitmap): Bitmap {
+        val fullKey = "${key}_${context.resources.displayMetrics.densityDpi}_${context.color(R.color.w_text)}"
+        bitmapCache.get(fullKey)?.let { return it }
+        return build().also { bitmapCache.put(fullKey, it) }
+    }
+
+    fun statusDotBitmap(context: Context, isLive: Boolean): Bitmap =
+        cachedBitmap(context, "dot_$isLive") {
+            val px = dp(context, 7).roundToInt().coerceAtLeast(10)
+            val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val center = px / 2f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            if (isLive) {
+                p.style = Paint.Style.FILL
+                p.color = context.color(R.color.w_nothing_red)
+                canvas.drawCircle(center, center, px * 0.44f, p)
+            } else {
+                val stroke = px * 0.22f
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = stroke
+                p.color = context.color(R.color.w_text3)
+                canvas.drawCircle(center, center, px * 0.44f - stroke / 2f, p)
+            }
+            bmp
+        }
+
+    private enum class MarkerKind { ACTIVE, PAST, FUTURE }
+
+    private fun rowMarkerBitmap(context: Context, kind: MarkerKind): Bitmap =
+        cachedBitmap(context, "marker_${kind.ordinal}") {
+            val px = dp(context, 12).roundToInt().coerceAtLeast(14)
+            val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val c = px / 2f
+            val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            when (kind) {
+                MarkerKind.ACTIVE -> {
+                    p.style = Paint.Style.FILL
+                    p.color = context.color(R.color.w_nothing_red)
+                    canvas.drawCircle(c, c, px * 0.30f, p)
+                }
+                MarkerKind.PAST -> {
+                    p.style = Paint.Style.FILL
+                    p.color = context.color(R.color.w_dot_off)
+                    canvas.drawCircle(c, c, px * 0.26f, p)
+                }
+                MarkerKind.FUTURE -> {
+                    val sw = px * 0.12f
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = sw
+                    p.color = context.color(R.color.w_text3)
+                    canvas.drawCircle(c, c, px * 0.26f, p)
+                }
+            }
+            bmp
+        }
+
+    private fun weatherDotBitmap(context: Context, code: Int): Bitmap {
+        val isRain = code in 51..67 || code in 80..99
+        val isClear = code == 0 || code == 1
+        val kindKey = when {
+            isClear -> "clear"
+            isRain -> "rain"
+            else -> "cloud"
+        }
+        return cachedBitmap(context, "wx_$kindKey") {
+            val px = dp(context, 13).roundToInt().coerceAtLeast(18)
+            val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val unit = px / 7f
+            val r = unit * 0.42f
+            val inkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.color(R.color.w_text2) }
+            val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.color(R.color.w_nothing_red) }
+
+            fun dot(gx: Float, gy: Float, paint: Paint = inkPaint) {
+                canvas.drawCircle((gx + 0.5f) * unit, (gy + 0.5f) * unit, r, paint)
+            }
+
+            if (isClear) {
+                dot(3f, 3f); dot(3f, 0.7f); dot(3f, 5.3f); dot(0.7f, 3f); dot(5.3f, 3f)
+                dot(1.4f, 1.4f); dot(4.6f, 1.4f); dot(1.4f, 4.6f); dot(4.6f, 4.6f)
+            } else {
+                dot(2f, 1.8f); dot(3f, 1.2f); dot(4f, 1.8f)
+                dot(1f, 3f); dot(2f, 3f); dot(3f, 3f); dot(4f, 3f); dot(5f, 3f)
+                if (isRain) {
+                    dot(1.8f, 5f, redPaint)
+                    dot(3.4f, 5.7f, redPaint)
+                    dot(4.8f, 4.8f, redPaint)
+                }
+            }
+            bmp
+        }
     }
 
     /**
-     * 确定性环形计时器位图（非 loading，绝不旋转）：
-     * 轨道 = 状态主色 12%；弧 = 状态主色实色，startAngle 165°、sweep = progress×300°、圆头线帽，
-     * 固定在左下留 ~60° 缺口；已下课(100%)画满 360° 闭环。
+     * 绘制圆润加粗 Doto 点阵大数字（ROND=100, wght=800）或「HH · mm」单圆点时刻，
+     * 并紧贴右下角绘制 Space Mono 单位（MIN）。
      */
-    private fun ringBitmap(context: Context, tone: WidgetTone, progress: Int, sizeDp: Int): android.graphics.Bitmap {
-        val size = (sizeDp * context.resources.displayMetrics.density).toInt().coerceIn(24, 220)
-        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-        val c = android.graphics.Canvas(bmp)
-        val state = context.color(styleFor(tone).strong)
-        val track = androidx.core.graphics.ColorUtils.setAlphaComponent(state, Math.round(255 * 0.12f))
-        val stroke = size * 7f / 46f
-        val pad = stroke / 2f + size * 0.01f
-        val rect = android.graphics.RectF(pad, pad, size - pad, size - pad)
-        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            style = android.graphics.Paint.Style.STROKE
-            strokeWidth = stroke
-            strokeCap = android.graphics.Paint.Cap.ROUND
+    private fun bigClockBitmap(
+        context: Context,
+        text: String,
+        unit: String?,
+        isFullClock: Boolean,
+        medium: Boolean,
+        maxWidthDp: Int,
+        useDotFont: Boolean = true,
+    ): Bitmap {
+        val d = context.resources.displayMetrics.density
+        val hDp = if (medium) 46 else 48
+        val wPx = (maxWidthDp * d).roundToInt().coerceAtLeast(120)
+        val hPx = (hDp * d).roundToInt().coerceAtLeast(60)
+        val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val dotoTypeface = if (useDotFont) cachedDotoTypeface(context) else cachedBarlowTypeface(context)
+        val monoTypeface = if (useDotFont) cachedMonoTypeface(context) else cachedPlexMonoTypeface(context)
+
+        val textColor = context.color(R.color.w_text)
+        val unitColor = context.color(R.color.w_text3)
+
+        val dotoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = dotoTypeface
+            color = textColor
+            letterSpacing = if (useDotFont) -0.05f else -0.025f
+            fontFeatureSettings = "tnum"
+            if (useDotFont) {
+                fontVariationSettings = "'ROND' 100, 'wght' 900"
+            }
         }
-        paint.color = track
-        c.drawArc(rect, 165f, 300f, false, paint)
-        paint.color = state
-        val sweep = if (tone == WidgetTone.DONE) 359.9f else progress.coerceIn(0, 100) / 100f * 300f
-        if (sweep > 0.5f) c.drawArc(rect, 165f, sweep, false, paint)
+        val unitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = monoTypeface
+            color = unitColor
+            textSize = (if (medium) 9.5f else 10f) * d
+            letterSpacing = 0.08f
+        }
+
+        if (isFullClock && ":" in text) {
+            var sizeSp = if (medium) 32f else 34f
+            dotoPaint.textSize = sizeSp * d
+            if (useDotFont) {
+                val parts = text.split(":", limit = 2)
+                val dotGap = 4f * d
+                val dotDia = 5f * d
+                while (dotoPaint.measureText(parts[0]) + dotoPaint.measureText(parts[1]) + dotGap * 2 + dotDia > wPx - 2f * d && sizeSp > 22f) {
+                    sizeSp -= 2f
+                    dotoPaint.textSize = sizeSp * d
+                }
+                val fm = dotoPaint.fontMetrics
+                val baseline = (hPx - (fm.ascent + fm.descent)) / 2f
+                val leftW = dotoPaint.measureText(parts[0])
+                canvas.drawText(parts[0], 0f, baseline, dotoPaint)
+
+                val dotCx = leftW + dotGap + dotDia / 2f
+                val dotCy = baseline + fm.ascent * 0.42f
+                canvas.drawCircle(dotCx, dotCy, dotDia / 2f, dotoPaint)
+
+                canvas.drawText(parts[1], leftW + dotGap * 2 + dotDia, baseline, dotoPaint)
+            } else {
+                while (dotoPaint.measureText(text) > wPx - 2f * d && sizeSp > 22f) {
+                    sizeSp -= 2f
+                    dotoPaint.textSize = sizeSp * d
+                }
+                val fm = dotoPaint.fontMetrics
+                val baseline = (hPx - (fm.ascent + fm.descent)) / 2f
+                canvas.drawText(text, 0f, baseline, dotoPaint)
+            }
+        } else {
+            val unitW = if (!unit.isNullOrBlank()) unitPaint.measureText(unit) + 5f * d else 0f
+            var sizeSp = when {
+                text.length <= 2 -> if (medium) 40f else 42f
+                else -> if (medium) 32f else 34f
+            }
+            dotoPaint.textSize = sizeSp * d
+            while (dotoPaint.measureText(text) + unitW > wPx - 2f * d && sizeSp > 24f) {
+                sizeSp -= 2f
+                dotoPaint.textSize = sizeSp * d
+            }
+            val fm = dotoPaint.fontMetrics
+            val baseline = (hPx - (fm.ascent + fm.descent)) / 2f
+            val numW = dotoPaint.measureText(text)
+            canvas.drawText(text, 0f, baseline, dotoPaint)
+            if (!unit.isNullOrBlank()) {
+                canvas.drawText(unit, numW + 4f * d, baseline, unitPaint)
+            }
+        }
         return bmp
     }
 
-    private fun ringIconFor(tone: WidgetTone): Int = when (tone) {
-        WidgetTone.ACTIVE -> R.drawable.i_book_w
-        WidgetTone.DONE -> R.drawable.i_check_w
-        WidgetTone.SOON -> R.drawable.i_walk_w
-        else -> R.drawable.i_assign_w
+    private fun dotRulerBitmap(
+        context: Context,
+        progress: Int,
+        isLive: Boolean,
+        widthDp: Int,
+        useDotFont: Boolean = true,
+    ): Bitmap {
+        val d = context.resources.displayMetrics.density
+        val wPx = (widthDp * d).roundToInt().coerceAtLeast(100)
+        val hPx = (7f * d).roundToInt().coerceAtLeast(10)
+        val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+
+        val count = 14
+        val pastColor = context.color(R.color.w_dot_past)
+        val redColor = context.color(R.color.w_nothing_red)
+        val offColor = context.color(R.color.w_dot_off)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        val allDone = progress >= 100
+        val nowIdx = when {
+            allDone -> count
+            !isLive -> -1
+            else -> ((progress.coerceIn(0, 99) / 100f) * (count - 1)).roundToInt().coerceIn(0, count - 1)
+        }
+
+        if (!useDotFont) {
+            val gap = 4f * d
+            val segW = (wPx - gap * (count - 1)) / count.toFloat()
+            val slotH = 4f * d
+            val top = (hPx - slotH) / 2f
+            val r = 1.5f * d
+            for (i in 0 until count) {
+                val left = i * (segW + gap)
+                paint.color = when {
+                    i < nowIdx -> pastColor
+                    i == nowIdx -> redColor
+                    else -> offColor
+                }
+                canvas.drawRoundRect(left, top, left + segW, top + slotH, r, r, paint)
+            }
+        } else {
+            val rNormal = 2.3f * d
+            val rActive = 3.1f * d
+            val pad = rActive + 0.5f * d
+            val step = (wPx - pad * 2f) / (count - 1).toFloat()
+            val cy = hPx / 2f
+
+            for (i in 0 until count) {
+                val cx = pad + i * step
+                when {
+                    i < nowIdx -> {
+                        paint.color = pastColor
+                        canvas.drawCircle(cx, cy, rNormal, paint)
+                    }
+                    i == nowIdx -> {
+                        paint.color = redColor
+                        canvas.drawCircle(cx, cy, rActive, paint)
+                    }
+                    else -> {
+                        paint.color = offColor
+                        canvas.drawCircle(cx, cy, rNormal, paint)
+                    }
+                }
+            }
+        }
+        return bmp
     }
 
+    // ------------------------------------------------------------ 点阵图标
+
+    private val MOON_GRID = listOf(
+        "..####.",
+        ".####..",
+        ".###...",
+        ".###...",
+        ".###...",
+        ".####..",
+        "..####.",
+    )
+
+    internal fun gridBitmap(context: Context, grid: List<String>, sizeDp: Int, color: Int): Bitmap {
+        val px = dp(context, sizeDp).roundToInt().coerceAtLeast(16)
+        val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val unit = px / 7f
+        val r = unit * 0.36f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        grid.forEachIndexed { gy, row ->
+            row.forEachIndexed { gx, c ->
+                if (c == '#') canvas.drawCircle((gx + 0.5f) * unit, (gy + 0.5f) * unit, r, paint)
+            }
+        }
+        return bmp
+    }
+
+    /** 空态点阵月亮（三级灰） */
+    fun moonDotBitmap(context: Context): Bitmap =
+        cachedBitmap(context, "moon") { gridBitmap(context, MOON_GRID, 18, context.color(R.color.w_text3)) }
+
+    private val WATER_GRID = listOf(
+        "...#...",
+        "..###..",
+        "..###..",
+        ".#####.",
+        "#######",
+        "#######",
+        ".#####.",
+    )
+    private val SHOWER_GRID = listOf(
+        "#######",
+        "#######",
+        "..#.#..",
+        "..#.#..",
+        ".#.#.#.",
+        ".#.#.#.",
+        ".......",
+    )
+    private val SLIDERS_GRID = listOf(
+        ".......",
+        ".##....",
+        ".......",
+        "#######",
+        ".......",
+        "....##.",
+        ".......",
+    )
+
+    /** 服务组件身份点阵图标（水滴 / 花洒）；失效/未绑定时压成三级灰 */
+    fun serviceDotIconBitmap(context: Context, service: WidgetService, dim: Boolean): Bitmap =
+        cachedBitmap(context, "svc_${service.name}_$dim") {
+            val grid = if (service == WidgetService.SHOWER) SHOWER_GRID else WATER_GRID
+            val color = context.color(if (dim) R.color.w_text3 else R.color.w_text)
+            gridBitmap(context, grid, 16, color)
+        }
+
+    /** 服务组件顶行滑杆（设置）点阵图标 */
+    fun slidersBitmap(context: Context): Bitmap =
+        cachedBitmap(context, "sliders") { gridBitmap(context, SLIDERS_GRID, 13, context.color(R.color.w_text3)) }
+
+    /** 7 点周条：今天实心主墨色，其余为关闭灰点 */
+    private fun weekStripBitmap(context: Context, todayIdx: Int): Bitmap =
+        cachedBitmap(context, "week_$todayIdx") {
+            val d = context.resources.displayMetrics.density
+            val gap = 15f * d
+            val wPx = (7 * gap + 6f * d).roundToInt()
+            val hPx = (13f * d).roundToInt()
+            val bmp = Bitmap.createBitmap(wPx, hPx, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val todayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.color(R.color.w_text) }
+            val offPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = context.color(R.color.w_dot_off) }
+            val rToday = 2.6f * d
+            val rOff = 2.2f * d
+            val cy = hPx / 2f
+            for (i in 0 until 7) {
+                val cx = 3f * d + rToday + i * gap
+                if (i == todayIdx) {
+                    canvas.drawCircle(cx, cy, rToday, todayPaint)
+                } else {
+                    canvas.drawCircle(cx, cy, rOff, offPaint)
+                }
+            }
+            bmp
+        }
+
+    private val WEEK_NO_RE = Regex("第(\\d+)周")
+    private val SANS_BOLD: Typeface by lazy { Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD) }
+    @Volatile private var cachedDoto: Typeface? = null
+    @Volatile private var cachedBarlow: Typeface? = null
+    @Volatile private var cachedMono: Typeface? = null
+    @Volatile private var cachedPlexMono: Typeface? = null
+
+    private fun cachedDotoTypeface(context: Context): Typeface = cachedDoto ?: run {
+        (runCatching { ResourcesCompat.getFont(context, R.font.doto_bold) }.getOrNull() ?: SANS_BOLD)
+            .also { cachedDoto = it }
+    }
+
+    private fun cachedBarlowTypeface(context: Context): Typeface = cachedBarlow ?: run {
+        (runCatching { ResourcesCompat.getFont(context, R.font.barlow_bold) }.getOrNull() ?: SANS_BOLD)
+            .also { cachedBarlow = it }
+    }
+
+    private fun cachedMonoTypeface(context: Context): Typeface = cachedMono ?: run {
+        (runCatching { ResourcesCompat.getFont(context, R.font.space_mono_bold) }.getOrNull()
+            ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD))
+            .also { cachedMono = it }
+    }
+
+    private fun cachedPlexMonoTypeface(context: Context): Typeface = cachedPlexMono ?: run {
+        (runCatching { ResourcesCompat.getFont(context, R.font.plex_mono_medium) }.getOrNull()
+            ?: cachedMonoTypeface(context))
+            .also { cachedPlexMono = it }
+    }
+
+    private fun parseWeekNo(weekLabel: String): Int =
+        WEEK_NO_RE.find(weekLabel)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+
     private val ROW_IDS = intArrayOf(R.id.today_row1, R.id.today_row2, R.id.today_row3, R.id.today_row4)
-    private val PLAY_IDS = intArrayOf(R.id.row_play1, R.id.row_play2, R.id.row_play3, R.id.row_play4)
-    private val TRI_IDS = intArrayOf(R.id.row_play_tri1, R.id.row_play_tri2, R.id.row_play_tri3, R.id.row_play_tri4)
-    private val CHECK_IDS = intArrayOf(R.id.row_check1, R.id.row_check2, R.id.row_check3, R.id.row_check4)
     private val DOT_IDS = intArrayOf(R.id.row_dot1, R.id.row_dot2, R.id.row_dot3, R.id.row_dot4)
     private val TIME_IDS = intArrayOf(R.id.row_time1, R.id.row_time2, R.id.row_time3, R.id.row_time4)
     private val NAME_IDS = intArrayOf(R.id.row_name1, R.id.row_name2, R.id.row_name3, R.id.row_name4)
-    private val DOT_COLORS = intArrayOf(R.color.w_dot0, R.color.w_dot1, R.color.w_dot2, R.color.w_dot3)
 
     private fun Context.color(id: Int): Int = ContextCompat.getColor(this, id)
     private fun dp(context: Context, v: Int): Float = v * context.resources.displayMetrics.density

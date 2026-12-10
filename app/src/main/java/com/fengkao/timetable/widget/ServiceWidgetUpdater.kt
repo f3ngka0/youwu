@@ -1,21 +1,23 @@
 package com.fengkao.timetable.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.fengkao.timetable.R
 import com.fengkao.timetable.data.shower.ShowerStore
-import com.fengkao.timetable.data.shower.showerAccountDisplayName
 import com.fengkao.timetable.data.water.WaterStore
 import com.fengkao.timetable.widget.service.*
+import kotlinx.coroutines.launch
 
 abstract class ServiceWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) =
@@ -32,10 +34,27 @@ abstract class ServiceWidgetProvider : AppWidgetProvider() {
 class WaterControlWidgetProvider : ServiceWidgetProvider()
 class ShowerControlWidgetProvider : ServiceWidgetProvider()
 
-data class ServiceWidgetVisual(val service: WidgetService, val deviceName: String?, val accountLabel: String = "",
-    val action: String = "绑定设备", val status: String = "点击选择组件使用的设备")
+/**
+ * 服务组件视觉模型：
+ * @param tag 等宽全大写状态词 READY / RUNNING / FLOWING / UNKNOWN / UNBOUND / EXPIRED
+ * @param ghost 次级/危险操作使用描边胶囊；主操作使用实心胶囊
+ * @param dimIcon 未绑定/失效态身份图标压成三级灰
+ * @param live 进行中（唯一红点）
+ */
+data class ServiceWidgetVisual(
+    val service: WidgetService,
+    val deviceName: String?,
+    val action: String = "绑定设备",
+    val hint: String = "",
+    val tag: String = "READY",
+    val ghost: Boolean = false,
+    val dimIcon: Boolean = false,
+    val live: Boolean = false,
+)
 
 object ServiceWidgetUpdater {
+    private const val RC_SHOWER_RESET = 73
+
     fun service(context: Context, id: Int): WidgetService? {
         val cls = AppWidgetManager.getInstance(context).getAppWidgetInfo(id)?.provider?.className
         return when (cls) {
@@ -44,10 +63,52 @@ object ServiceWidgetUpdater {
             else -> null
         }
     }
+    private val scope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
+    )
+
     fun updateAll(context: Context) {
-        val manager = AppWidgetManager.getInstance(context)
-        listOf(WaterControlWidgetProvider::class.java, ShowerControlWidgetProvider::class.java).forEach { cls ->
-            manager.getAppWidgetIds(ComponentName(context, cls)).forEach { update(context, it) }
+        val app = context.applicationContext
+        scope.launch {
+            runCatching {
+                val manager = AppWidgetManager.getInstance(app) ?: return@runCatching
+                val waterIds = manager.getAppWidgetIds(ComponentName(app, WaterControlWidgetProvider::class.java))
+                val showerIds = manager.getAppWidgetIds(ComponentName(app, ShowerControlWidgetProvider::class.java))
+                if (waterIds.isEmpty() && showerIds.isEmpty()) {
+                    syncShowerResetAlarm(app)
+                    return@runCatching
+                }
+                waterIds.forEach { update(app, it) }
+                showerIds.forEach { update(app, it) }
+                syncShowerResetAlarm(app)
+            }
+        }
+    }
+
+    /** 有进行中的蓝牙开水会话时，安排 30 分钟后自动触发一次组件刷新以回到未开水外观。 */
+    private fun syncShowerResetAlarm(context: Context) {
+        val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val ids = AppWidgetManager.getInstance(context)
+            .getAppWidgetIds(ComponentName(context, ShowerControlWidgetProvider::class.java))
+        val intent = Intent(context, ShowerControlWidgetProvider::class.java)
+            .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+        val pi = PendingIntent.getBroadcast(
+            context,
+            RC_SHOWER_RESET,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        am.cancel(pi)
+        if (ids.isEmpty()) return
+        val remaining = ShowerStore(context).bleSession()?.remainingUiResetMs() ?: return
+        val triggerAt = System.currentTimeMillis() + remaining + 1_000L
+        try {
+            val exactAllowed = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            if (exactAllowed) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+        } catch (_: SecurityException) {
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         }
     }
     fun update(context: Context, id: Int) {
@@ -73,10 +134,47 @@ object ServiceWidgetUpdater {
             WidgetOperation.STOP -> "关闭热水"
             WidgetOperation.START -> if (service == WidgetService.SHOWER) "开启热水" else "启动饮水"
         }
-        val visual = ServiceWidgetVisual(service, device.takeIf { valid },
-            if (valid && service == WidgetService.SHOWER) showerAccountDisplayName(binding.accountPhone, shower.accountNotes()[binding.accountPhone]) else "",
-            if (valid) label else "绑定设备",
-            if (valid) store.status(id) else if (binding != null) "绑定已失效，点击重新选择" else "点击选择组件使用的设备")
+
+        val stateTag: String
+        val ghost: Boolean
+        val live: Boolean
+        val hint: String
+        if (!valid) {
+            if (binding == null) {
+                stateTag = "UNBOUND"
+                hint = "点击选择组件使用的设备"
+            } else {
+                stateTag = "EXPIRED"
+                hint = "点击重新选择设备"
+            }
+            ghost = false
+            live = false
+        } else if (service == WidgetService.SHOWER) {
+            val running = session?.sn == binding?.deviceId && shower.controllingPhone() == binding?.accountPhone
+            when {
+                shower.pending() -> { stateTag = "UNKNOWN"; live = false; ghost = true; hint = "" }
+                running -> { stateTag = "RUNNING"; live = true; ghost = true; hint = "" }
+                else -> { stateTag = "READY"; live = false; ghost = false; hint = "" }
+            }
+        } else {
+            val flowing = water.controlCooldownRemaining() > 0L
+            if (flowing) {
+                stateTag = "FLOWING"; live = true; ghost = true; hint = "已启动 出水中"
+            } else {
+                stateTag = "READY"; live = false; ghost = false; hint = ""
+            }
+        }
+
+        val visual = ServiceWidgetVisual(
+            service = service,
+            deviceName = device.takeIf { valid },
+            action = if (valid) label else "绑定设备",
+            hint = hint,
+            tag = stateTag,
+            ghost = ghost,
+            dimIcon = !valid,
+            live = live,
+        )
         val views = render(context, visual)
         val click = pending(context, id, !valid, operation)
         views.setOnClickPendingIntent(R.id.service_widget_action, click)
@@ -85,22 +183,33 @@ object ServiceWidgetUpdater {
         AppWidgetManager.getInstance(context).updateAppWidget(id, views)
     }
     fun render(context: Context, visual: ServiceWidgetVisual): RemoteViews {
-        val shower = visual.service == WidgetService.SHOWER
-        val ink = Color.parseColor(if (shower) "#9B4D2F" else "#174B8E")
         return RemoteViews(context.packageName, R.layout.widget_service_control).apply {
-            setInt(R.id.service_widget_root, "setBackgroundResource", if (shower) R.drawable.widget_shower_background else R.drawable.widget_water_background)
-            setImageViewResource(R.id.service_widget_icon, if (shower) R.drawable.ic_widget_shower else R.drawable.ic_widget_water)
-            setTextViewText(R.id.service_widget_title, if (shower) "洗澡" else "喝水")
-            setTextColor(R.id.service_widget_title, ink)
+            setImageViewBitmap(R.id.service_widget_icon, WidgetRenderer.serviceDotIconBitmap(context, visual.service, visual.dimIcon))
+            setImageViewBitmap(R.id.service_widget_state_dot, WidgetRenderer.statusDotBitmap(context, visual.live))
+            setTextViewText(R.id.service_widget_status_tag, visual.tag)
             setTextViewText(R.id.service_widget_target, visual.deviceName ?: "尚未绑定设备")
+            setTextColor(
+                R.id.service_widget_target,
+                ContextCompat.getColor(context, if (visual.deviceName == null) R.color.w_text3 else R.color.w_text),
+            )
             setContentDescription(R.id.service_widget_target, visual.deviceName ?: "尚未绑定设备")
-            setTextViewText(R.id.service_widget_account, visual.accountLabel)
-            setViewVisibility(R.id.service_widget_account, if (visual.accountLabel.isBlank()) View.GONE else View.VISIBLE)
-            setTextViewText(R.id.service_widget_status, visual.status)
-            setViewVisibility(R.id.service_widget_status, if (visual.status.isBlank() || visual.accountLabel.isNotBlank()) View.GONE else View.VISIBLE)
-            setInt(R.id.service_widget_action, "setBackgroundResource", if (shower) R.drawable.widget_shower_action else R.drawable.widget_water_action)
+            setTextViewText(R.id.service_widget_status, visual.hint)
+            setViewVisibility(R.id.service_widget_status, if (visual.hint.isBlank()) View.GONE else View.VISIBLE)
+            setInt(
+                R.id.service_widget_action,
+                "setBackgroundResource",
+                if (visual.ghost) R.drawable.w_btn_ghost else R.drawable.w_btn_solid,
+            )
             setTextViewText(R.id.service_widget_action, visual.action)
-            setContentDescription(R.id.service_widget_action, listOf(visual.action, visual.status).filter(String::isNotBlank).joinToString("，"))
+            setTextColor(
+                R.id.service_widget_action,
+                ContextCompat.getColor(context, if (visual.ghost) R.color.w_text else R.color.w_btn_fg),
+            )
+            setImageViewBitmap(R.id.service_widget_settings, WidgetRenderer.slidersBitmap(context))
+            setContentDescription(
+                R.id.service_widget_action,
+                listOf(visual.action, visual.hint).filter(String::isNotBlank).joinToString("，"),
+            )
             setContentDescription(R.id.service_widget_settings, "重新绑定组件设备和账户")
         }
     }

@@ -14,39 +14,65 @@ object NoticeFormat {
 
     private val ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 
+    private val brTagRe = Regex("(?i)<br\\s*/?>")
+    private val endBlockTagRe = Regex("(?i)</(?:p|div)\\s*>")
+    private val scriptStyleRe = Regex("(?i)<(?:script|style)[\\s\\S]*?</(?:script|style)>")
+    private val anyTagRe = Regex("<[^>]+>")
+    private val numericEntityRe = Regex("&#(\\d+);")
+    private val multiBlankLinesRe = Regex("\n{3,}")
+    private val signinRe = Regex("签到|手势签到|位置签到|签到码|扫码签到")
+    private val homeworkRe = Regex("作业|测验|测试|实验报告|提交|截止|习题|考试|小组任务")
+    private val announcementRe = Regex("公告|通知|调课|停课|补课|讲座|活动|课程安排|课件|资料|附件|安装方法|学习资料")
+    private val yearSuffixRe = Regex("""^(.+?)[\s·]*[-—]\s*20\d{2}.*$""")
+    private val whitespaceRe = Regex("\\s")
+    private val startTimeLineRe = Regex("""^\s*开始时间\s*[:：]\s*(.+)$""")
+    private val endTimeLineRe = Regex("""^\s*结束时间\s*[:：]\s*(.+)$""")
+    private val courseNameLineRe = Regex("""^课程名称\s*[:：]""")
+    private val homeworkNameLineRe = Regex("""^作业名称\s*[:：]\s*(.+)$""")
+
+    private val fullDateTimeRe = Regex("""^(\d{4})([-/])(\d{2})\2(\d{2})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$""")
+    private val shortDateTimeRe = Regex("""^(?:(\d{2})[-/](\d{2})|(\d{1,2})月(\d{1,2})日)(?:\s+(\d{1,2}):(\d{2}))?$""")
+
+    private val FMT_MD_HM = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA)
+    private val FMT_HM = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
+    private val FMT_MD = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
+
     fun stripHtml(raw: String): String {
         if (raw.isBlank()) return ""
         var text = raw.replace("\r\n", "\n").replace('\r', '\n')
-            .replace(Regex("(?i)<br\\s*/?>"), "\n")
-            .replace(Regex("(?i)</p\\s*>"), "\n")
-            .replace(Regex("(?i)</div\\s*>"), "\n")
-            .replace(Regex("(?i)<script[\\s\\S]*?</script>"), " ")
-            .replace(Regex("(?i)<style[\\s\\S]*?</style>"), " ")
-            .replace(Regex("<[^>]+>"), " ")
-        text = text
-            .replace("&nbsp;", " ")
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&quot;", "\"")
-            .replace("&#39;", "'")
-            .replace("&apos;", "'")
-            .replace("&amp;", "&")
-            .replace(Regex("&#(\\d+);")) { match ->
-                match.groupValues[1].toIntOrNull()?.toChar()?.toString() ?: match.value
+        if ('<' in text) {
+            text = scriptStyleRe.replace(text, " ")
+            text = brTagRe.replace(text, "\n")
+            text = endBlockTagRe.replace(text, "\n")
+            text = anyTagRe.replace(text, " ")
+        }
+        if ('&' in text) {
+            // 先解数值实体，最后解 &amp;，避免 &amp;#65; 被二次解码；支持非 BMP 码点（如 emoji）
+            text = numericEntityRe.replace(text) { match ->
+                val cp = match.groupValues[1].toIntOrNull()
+                if (cp != null && Character.isValidCodePoint(cp)) String(Character.toChars(cp)) else match.value
             }
+                .replace("&nbsp;", " ")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&")
+        }
         return text
             .lines()
             .joinToString("\n") { it.trim() }
-            .replace(Regex("\n{3,}"), "\n\n")
+            .let { multiBlankLinesRe.replace(it, "\n\n") }
             .trim()
     }
 
     fun classify(title: String, content: String): NoticeCategory {
         val text = "$title\n$content"
         return when {
-            Regex("签到|手势签到|位置签到|签到码|扫码签到").containsMatchIn(text) -> NoticeCategory.SIGNIN
-            Regex("作业|测验|测试|实验报告|提交|截止|习题|考试|小组任务").containsMatchIn(text) -> NoticeCategory.HOMEWORK
-            Regex("公告|通知|调课|停课|补课|讲座|活动|课程安排|课件|资料|附件|安装方法|学习资料").containsMatchIn(text) -> NoticeCategory.ANNOUNCEMENT
+            signinRe.containsMatchIn(text) -> NoticeCategory.SIGNIN
+            homeworkRe.containsMatchIn(text) -> NoticeCategory.HOMEWORK
+            announcementRe.containsMatchIn(text) -> NoticeCategory.ANNOUNCEMENT
             else -> NoticeCategory.OTHER
         }
     }
@@ -72,40 +98,32 @@ object NoticeFormat {
     fun parseTime(raw: String, now: ZonedDateTime = ZonedDateTime.now(ZONE)): Long {
         val text = raw.trim()
         if (text.isBlank()) return 0L
-        val fullFormats = listOf(
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd HH:mm",
-            "yyyy/MM/dd HH:mm:ss",
-            "yyyy/MM/dd HH:mm",
-            "yyyy-MM-dd",
-            "yyyy/MM/dd",
-        )
-        fullFormats.forEach { pattern ->
-            runCatching {
-                LocalDateTime.parse(text, DateTimeFormatter.ofPattern(pattern, Locale.CHINA))
+        fullDateTimeRe.matchEntire(text)?.let { m ->
+            val yr = m.groupValues[1].toIntOrNull() ?: return 0L
+            val mo = m.groupValues[3].toIntOrNull() ?: return 0L
+            val dy = m.groupValues[4].toIntOrNull() ?: return 0L
+            val hr = m.groupValues[5].ifEmpty { "0" }.toIntOrNull() ?: return 0L
+            val mi = m.groupValues[6].ifEmpty { "0" }.toIntOrNull() ?: return 0L
+            val sc = m.groupValues[7].ifEmpty { "0" }.toIntOrNull() ?: return 0L
+            if (mo !in 1..12 || dy !in 1..31 || hr !in 0..23 || mi !in 0..59 || sc !in 0..59) return 0L
+            return runCatching {
+                LocalDateTime.of(yr, mo, dy, hr, mi, sc)
                     .atZone(ZONE)
                     .toInstant()
                     .toEpochMilli()
-            }.getOrNull()?.let { return it }
+            }.getOrDefault(0L)
         }
-        val shortFormats = listOf(
-            "MM-dd HH:mm",
-            "MM/dd HH:mm",
-            "M月d日 HH:mm",
-            "MM-dd",
-            "MM/dd",
-            "M月d日",
-        )
-        shortFormats.forEach { pattern ->
-            runCatching {
-                val formatter = DateTimeFormatterBuilder()
-                    .appendPattern(pattern)
-                    .parseDefaulting(ChronoField.YEAR, now.year.toLong())
-                    .toFormatter(Locale.CHINA)
-                var zoned = LocalDateTime.parse(text, formatter).atZone(ZONE)
+        shortDateTimeRe.matchEntire(text)?.let { m ->
+            val mo = (m.groupValues[1].ifEmpty { m.groupValues[3] }).toIntOrNull() ?: return 0L
+            val dy = (m.groupValues[2].ifEmpty { m.groupValues[4] }).toIntOrNull() ?: return 0L
+            val hr = m.groupValues[5].ifEmpty { "0" }.toIntOrNull() ?: return 0L
+            val mi = m.groupValues[6].ifEmpty { "0" }.toIntOrNull() ?: return 0L
+            if (mo !in 1..12 || dy !in 1..31 || hr !in 0..23 || mi !in 0..59) return 0L
+            return runCatching {
+                var zoned = LocalDateTime.of(now.year, mo, dy, hr, mi, 0).atZone(ZONE)
                 if (zoned.isAfter(now.plusDays(30))) zoned = zoned.minusYears(1)
                 zoned.toInstant().toEpochMilli()
-            }.getOrNull()?.let { return it }
+            }.getOrDefault(0L)
         }
         return 0L
     }
@@ -113,15 +131,15 @@ object NoticeFormat {
     fun relativeTime(millis: Long, now: Long = System.currentTimeMillis()): String {
         if (millis <= 0L) return ""
         val diff = now - millis
-        if (diff < 0L) return format(millis, "M月d日 HH:mm")
+        if (diff < 0L) return FMT_MD_HM.format(Instant.ofEpochMilli(millis).atZone(ZONE))
         val minutes = diff / 60_000L
         return when {
             minutes < 1L -> "刚刚"
             minutes < 60L -> "${minutes}分钟前"
             minutes < 24L * 60L -> "${minutes / 60L}小时前"
-            minutes < 48L * 60L -> "昨天 " + format(millis, "HH:mm")
+            minutes < 48L * 60L -> "昨天 " + FMT_HM.format(Instant.ofEpochMilli(millis).atZone(ZONE))
             minutes < 7L * 24L * 60L -> "${minutes / (24L * 60L)}天前"
-            else -> format(millis, "M月d日")
+            else -> FMT_MD.format(Instant.ofEpochMilli(millis).atZone(ZONE))
         }
     }
 
@@ -132,7 +150,8 @@ object NoticeFormat {
             minutes < 1L -> "刚刚抓取"
             minutes < 60L -> "${minutes}分钟前抓取"
             minutes < 24L * 60L -> "${minutes / 60L}小时前抓取"
-            else -> "昨天抓取"
+            minutes < 48L * 60L -> "昨天抓取"
+            else -> "${minutes / (24L * 60L)}天前抓取"
         }
     }
 
@@ -192,42 +211,31 @@ object NoticeFormat {
         // 先试括号；没有括号就试「-2026」这类横杠后缀，都不命中就用原名
         val head = shortPlace(text)
         if (head != text) return head
-        val m = Regex("""^(.+?)[\s·]*[-—]\s*20\d{2}.*$""").find(text)
+        val m = yearSuffixRe.find(text)
         return m?.groupValues?.get(1)?.trim()?.ifBlank { text } ?: text
     }
 
-    /**
-     * 正文清洗：
-     * - 「课程名称：xxx」一律整行丢弃——左侧马卡龙课程胶囊已经承担了这个信息。
-     * - 「作业名称：xxx」在以下任一情况丢弃：标题已含该名，或该名等于附件名（卡片底部
-     *   已经渲染 `📎 附件名`）。真实数据 42 条里 20 条带这行，14 条被标题规则吃掉，
-     *   剩下 6 条的作业名与附件名逐字符相同，加这条即 100% 覆盖。
-     * - 「开始时间：A」/「结束时间：B」是裸字段名各占一行（实测 19.1dp/行），合并成
-     *   「2026-10-23 → 2026-10-30」一行，并删掉冒号后的全角空格。
-     * 末尾压缩连续空行，让通知卡片更矮。
-     */
     fun cleanContent(content: String, title: String = "", attachmentName: String = ""): String {
         if (content.isBlank()) return ""
-        val titleKey = title.replace(Regex("\\s"), "")
-        val attachKey = attachmentName.replace(Regex("\\s"), "")
-        val startRe = Regex("""^\s*开始时间\s*[:：]\s*(.+)$""")
-        val endRe = Regex("""^\s*结束时间\s*[:：]\s*(.+)$""")
-        val lines = content.lines().map { it.trim() }
+        val titleKey = whitespaceRe.replace(title, "")
+        val attachKey = whitespaceRe.replace(attachmentName, "")
+        val lines = content.lines()
         var start = ""
         var end = ""
         val kept = ArrayList<String>(lines.size)
-        for (line in lines) {
-            if (Regex("""^课程名称\s*[:：]""").containsMatchIn(line)) continue
-            val job = Regex("""^作业名称\s*[:：]\s*(.+)$""").find(line)
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (courseNameLineRe.containsMatchIn(line)) continue
+            val job = homeworkNameLineRe.find(line)
             if (job != null) {
-                val name = job.groupValues[1].replace(Regex("\\s"), "")
+                val name = whitespaceRe.replace(job.groupValues[1], "")
                 if (name.isNotBlank() &&
                     (titleKey.contains(name) || (attachKey.isNotBlank() && attachKey == name))
                 ) continue
             }
-            val s = startRe.find(line)
+            val s = startTimeLineRe.find(line)
             if (s != null) { start = s.groupValues[1].trim(); continue }
-            val e = endRe.find(line)
+            val e = endTimeLineRe.find(line)
             if (e != null) { end = e.groupValues[1].trim(); continue }
             kept.add(line)
         }
@@ -239,7 +247,7 @@ object NoticeFormat {
         }
         return (head + kept)
             .joinToString("\n")
-            .replace(Regex("\n{3,}"), "\n\n")
+            .let { multiBlankLinesRe.replace(it, "\n\n") }
             .trim()
     }
 
@@ -261,7 +269,4 @@ object NoticeFormat {
             .orEmpty()
     }
 
-    private fun format(millis: Long, pattern: String): String =
-        DateTimeFormatter.ofPattern(pattern, Locale.CHINA)
-            .format(Instant.ofEpochMilli(millis).atZone(ZONE))
 }

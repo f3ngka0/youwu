@@ -18,13 +18,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 val LocalPredictiveBack = staticCompositionLocalOf { false }
-val LocalPageActive = staticCompositionLocalOf { true }
+val LocalPageActive = compositionLocalOf { true }
 
 enum class PageMotion { STANDARD, WELCOME }
 
 /** 普通返回横向退场；启用预测性返回时预览真实父页面。 */
 @Composable
 fun PageStack(stack: List<String>, onBack: () -> Unit, motion: PageMotion = PageMotion.STANDARD,
+    transparent: Boolean = true,
     content: @Composable (String) -> Unit) {
     val enabled = LocalPageActive.current && stack.size > 1
     val predictive = LocalPredictiveBack.current
@@ -52,7 +53,7 @@ fun PageStack(stack: List<String>, onBack: () -> Unit, motion: PageMotion = Page
             progress.snapTo(0f)
         }
     }
-    Box(Modifier.fillMaxSize().background(appBackground())) {
+    Box(Modifier.fillMaxSize().then(if (transparent) Modifier else Modifier.background(appBackground()))) {
         if (preview && stack.size > 1) Box(Modifier.fillMaxSize().graphicsLayer {
             alpha = .55f + progress.value * .45f
             scaleX = .97f + progress.value * .03f; scaleY = scaleX

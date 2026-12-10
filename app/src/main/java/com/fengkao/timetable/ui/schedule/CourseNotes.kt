@@ -30,9 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.NotificationsNone
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
@@ -51,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -246,7 +245,7 @@ private fun NoteRow(note: CourseNote, onOpen: () -> Unit, onToggleDone: () -> Un
                 NoteKindChip(note.kind)
                 if (note.remindAt != null) {
                     Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Outlined.NotificationsNone, null, Modifier.size(12.dp), tint = InkGray)
+                    Icon(AppIcons.Outlined.NotificationsNone, null, Modifier.size(12.dp), tint = InkGray)
                     Spacer(Modifier.width(2.dp))
                     Text(
                         note.remindText.ifBlank { formatRemind(note.remindAt) },
@@ -258,7 +257,7 @@ private fun NoteRow(note: CourseNote, onOpen: () -> Unit, onToggleDone: () -> Un
                 }
                 if (note.images.isNotEmpty()) {
                     Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Outlined.Image, null, Modifier.size(12.dp), tint = InkGray)
+                    Icon(AppIcons.Outlined.Image, null, Modifier.size(12.dp), tint = InkGray)
                     Spacer(Modifier.width(2.dp))
                     Text("${note.images.size}", fontSize = 10.5.sp, lineHeight = 14.sp, color = InkGray)
                 }
@@ -328,11 +327,10 @@ fun NoteEditorSheet(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            // 大图流式分采样：先读边界再用 inSampleSize 流式解码，避免 10-20MB 原图整包读进堆内存
+            val compressed = withContext(Dispatchers.IO) {
+                downscaleJpegFromUri(context, uri)
             } ?: return@launch
-            // 大图先缩：笔记里只需要看得到内容，原图很占空间
-            val compressed = withContext(Dispatchers.IO) { downscaleJpeg(bytes) }
             onImportImage(compressed)?.let { images += it }
         }
     }
@@ -370,7 +368,7 @@ fun NoteEditorSheet(
                 }
                 if (existing != null) {
                     Icon(
-                        Icons.Outlined.DeleteOutline,
+                        AppIcons.Outlined.DeleteOutline,
                         "删除",
                         tint = InkGray,
                         modifier = Modifier
@@ -420,12 +418,16 @@ fun NoteEditorSheet(
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(images.toList(), key = { it }) { path ->
                     Box(Modifier.size(72.dp)) {
-                        val bitmap = remember(path) {
-                            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                        val thumbPx = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.roundToPx() }
+                        val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, path) {
+                            value = withContext(Dispatchers.IO) {
+                                decodeSampledFile(path, thumbPx, thumbPx)
+                            }
                         }
-                        if (bitmap != null) {
+                        val bmp = bitmap
+                        if (bmp != null) {
                             Image(
-                                bitmap.asImageBitmap(),
+                                bmp.asImageBitmap(),
                                 null,
                                 Modifier
                                     .size(72.dp)
@@ -486,7 +488,7 @@ fun NoteEditorSheet(
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.NotificationsNone, null, Modifier.size(16.dp), tint = InkMid)
+                Icon(AppIcons.Outlined.NotificationsNone, null, Modifier.size(16.dp), tint = InkMid)
                 Spacer(Modifier.width(8.dp))
                 Text(
                     if (remindEnabled) "提醒：${formatRemind(remindAt)}" else "不提醒",
@@ -687,24 +689,42 @@ private fun quickRemind(which: Int): Long {
     return target.toInstant().toEpochMilli()
 }
 
+/** 从磁盘流式按目标宽高采样解码图片（UI 线程零阻塞、大幅降低内存峰值）。 */
+internal fun decodeSampledFile(path: String, reqWidth: Int, reqHeight: Int): android.graphics.Bitmap? = runCatching {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, opts)
+    if (opts.outWidth <= 0 || opts.outHeight <= 0) return@runCatching null
+    var sample = 1
+    val tw = reqWidth.coerceAtLeast(1)
+    val th = reqHeight.coerceAtLeast(1)
+    while (opts.outWidth / sample > tw * 2 && opts.outHeight / sample > th * 2) {
+        sample *= 2
+    }
+    BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
+
 /**
- * 把任意尺寸的图片缩到长边 1280 再压成 JPEG。
- *
- * 相册里的原图常常 4000px、8MB 起步，直接存会让几十张笔记就吃掉几百兆，
- * 而笔记里只需要「看得清」。
+ * 流式把相册 URI 图片缩到长边 1280 再压成 JPEG（不整包 readBytes）。
  */
-private fun downscaleJpeg(bytes: ByteArray, maxSide: Int = 1280, quality: Int = 82): ByteArray {
+private fun downscaleJpegFromUri(
+    context: android.content.Context,
+    uri: Uri,
+    maxSide: Int = 1280,
+    quality: Int = 82,
+): ByteArray? = runCatching {
+    val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return bytes
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return@runCatching resolver.openInputStream(uri)?.use { it.readBytes() }
+    }
     var sample = 1
     while (bounds.outWidth / sample > maxSide * 2 || bounds.outHeight / sample > maxSide * 2) {
         sample *= 2
     }
-    val decoded = BitmapFactory.decodeByteArray(
-        bytes, 0, bytes.size,
-        BitmapFactory.Options().apply { inSampleSize = sample }
-    ) ?: return bytes
+    val decoded = resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    } ?: return@runCatching null
     val longSide = maxOf(decoded.width, decoded.height)
     val scaled = if (longSide <= maxSide) decoded else {
         val ratio = maxSide.toFloat() / longSide
@@ -717,14 +737,7 @@ private fun downscaleJpeg(bytes: ByteArray, maxSide: Int = 1280, quality: Int = 
     }
     val out = java.io.ByteArrayOutputStream()
     scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, out)
-    return out.toByteArray()
-}
-
-/** 已删除图片的清理：笔记里不再引用的文件不该一直留着。 */
-fun pruneNoteImages(file: File, keep: Set<String>) {
-    runCatching {
-        file.listFiles()?.forEach { child ->
-            if (child.absolutePath !in keep) child.delete()
-        }
-    }
-}
+    if (scaled !== decoded) scaled.recycle()
+    decoded.recycle()
+    out.toByteArray()
+}.getOrNull()

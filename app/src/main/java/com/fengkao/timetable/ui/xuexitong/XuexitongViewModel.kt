@@ -41,27 +41,30 @@ data class XuexitongUiState(
     val notifyEnabled: Boolean = true,
     val loginAccount: String = "",
     val loginPassword: String = "",
-) {
-    /** 首页卡正面要显示的「最近一件要交的事」；长期考试、已截止、已手动完成的都不算。 */
-    val nextTask: TaskItem?
-        get() = tasks.firstOrNull {
-            !it.longWindow && it.key !in doneTaskKeys &&
-                (it.status == TaskStatus.URGENT || it.status == TaskStatus.OPEN)
-        }
-}
+)
 
 /** 学习通账户与通知的共享状态（首页卡片、通知抽屉、设置页、初次设置共用）。 */
 class XuexitongViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = (application as TimetableApp).container.xuexitong
-    private val _state = MutableStateFlow(snapshot())
+    private val _state = MutableStateFlow(XuexitongUiState())
     val state = _state.asStateFlow()
 
     private var lastAutoRefreshAt = 0L
 
     init {
-        if (repository.hasSession() && repository.notifyEnabled()) {
-            XuexitongNoticeScheduler.ensure(application)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val snap = snapshot()
+            _state.update { old ->
+                snap.copy(
+                    busy = old.busy,
+                    loginAccount = old.loginAccount.ifBlank { snap.loginAccount },
+                    loginPassword = old.loginPassword,
+                )
+            }
+            if (snap.loggedIn && snap.notifyEnabled) {
+                XuexitongNoticeScheduler.ensure(application)
+            }
         }
     }
 
@@ -89,12 +92,15 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun syncState(message: String? = null, error: Boolean = false) {
-        _state.update { old ->
-            snapshot(message, error).copy(
-                busy = old.busy,
-                loginAccount = old.loginAccount,
-                loginPassword = old.loginPassword,
-            )
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val snap = snapshot(message, error)
+            _state.update { old ->
+                snap.copy(
+                    busy = old.busy,
+                    loginAccount = old.loginAccount,
+                    loginPassword = old.loginPassword,
+                )
+            }
         }
     }
 
@@ -106,20 +112,24 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
         _state.update { it.copy(loginPassword = value, message = null, error = false) }
     }
 
-    fun clearMessage() {
-        _state.update { it.copy(message = null, error = false) }
-    }
-
     /** 进入首页时调用：缓存够新就不打网络，避免每次启动都登录/抓取。 */
     fun enter() {
-        if (!repository.hasSession() || _state.value.busy) return
-        // 后台 Worker 可能已经抓取过；先回读本地缓存，再决定是否需要联网。
-        syncState()
-        val now = System.currentTimeMillis()
-        val stale = now - repository.lastFetchAt() > 10 * 60_000L
-        if (stale && now - lastAutoRefreshAt > 60_000L) {
-            lastAutoRefreshAt = now
-            refresh(silent = true)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (!repository.hasSession() || _state.value.busy) return@launch
+            val snap = snapshot()
+            _state.update { old ->
+                snap.copy(
+                    busy = old.busy,
+                    loginAccount = old.loginAccount,
+                    loginPassword = old.loginPassword,
+                )
+            }
+            val now = System.currentTimeMillis()
+            val stale = now - snap.lastFetchAt > 10 * 60_000L
+            if (stale && now - lastAutoRefreshAt > 60_000L) {
+                lastAutoRefreshAt = now
+                refresh(silent = true)
+            }
         }
     }
 
@@ -180,37 +190,63 @@ class XuexitongViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun markRead(id: String) {
-        repository.markRead(id)
-        syncState()
+        _state.update { s ->
+            val nextRead = s.locallyReadIds + id
+            s.copy(
+                locallyReadIds = nextRead,
+                unreadCount = s.notices.count { it.serverUnread && it.id !in nextRead && it.id !in s.archivedIds },
+            )
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.markRead(id) }
     }
 
     fun markAllRead() {
-        repository.markAllRead()
-        syncState("已全部标记为已读")
+        _state.update { s ->
+            val nextRead = s.locallyReadIds + s.notices.map { it.id }
+            s.copy(locallyReadIds = nextRead, unreadCount = 0, message = "已全部标记为已读", error = false)
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.markAllRead() }
     }
 
     fun archive(id: String) {
-        repository.archive(id)
-        syncState()
+        _state.update { s ->
+            val nextArchived = s.archivedIds + id
+            val nextRead = s.locallyReadIds + id
+            s.copy(
+                archivedIds = nextArchived,
+                locallyReadIds = nextRead,
+                unreadCount = s.notices.count { it.serverUnread && it.id !in nextRead && it.id !in nextArchived },
+            )
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.archive(id) }
     }
 
     fun unarchive(id: String) {
-        repository.unarchive(id)
-        syncState()
+        _state.update { s ->
+            val nextArchived = s.archivedIds - id
+            s.copy(
+                archivedIds = nextArchived,
+                unreadCount = s.notices.count { it.serverUnread && it.id !in s.locallyReadIds && it.id !in nextArchived },
+            )
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.unarchive(id) }
     }
 
-    /**
-     * 「归档已读」：把已经读过的一批一次性收起来，留下真正待看的。
-     * 这是用户最常用的那个动作——已读的留着只会把新通知顶下去。
-     */
+    /** 「归档已读」：把已经读过的一批一次性收起来，留下真正待看的。 */
     fun archiveRead() {
-        repository.archiveAllRead()
-        syncState()
+        _state.update { s ->
+            val targets = s.notices.filter { !it.serverUnread || it.id in s.locallyReadIds }.map { it.id }
+            if (targets.isEmpty()) s else s.copy(archivedIds = s.archivedIds + targets)
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.archiveAllRead() }
     }
 
     fun setTaskDone(key: String, done: Boolean) {
-        repository.setTaskDone(key, done)
-        syncState()
+        _state.update { s ->
+            val next = if (done) s.doneTaskKeys + key else s.doneTaskKeys - key
+            s.copy(doneTaskKeys = next)
+        }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { repository.setTaskDone(key, done) }
     }
 
     fun setNotifyEnabled(value: Boolean) {

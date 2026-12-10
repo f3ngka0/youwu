@@ -47,11 +47,18 @@ object TermCalculator {
         return anchor.with(TemporalAdjusters.nextOrSame(DayOfWeek.MONDAY))
     }
 
-    /** 今天处于第几周（寒假等超出范围时夹取到 1..30） */
+    /** 未夹取的周次：开学前返回 <= 0，用于区分假期与第 1 周 */
+    fun rawWeekOf(termStart: LocalDate, date: LocalDate = today()): Int {
+        val days = ChronoUnit.DAYS.between(termStart, date)
+        if (days < 0) return 0
+        return (days / 7).toInt() + 1
+    }
+
+    /** 今天处于第几周（寒假/过期学期超出范围时夹取到 1..30） */
     fun weekOf(termStart: LocalDate, today: LocalDate = today()): Int {
         val days = ChronoUnit.DAYS.between(termStart, today)
         if (days < 0) return 1
-        return (days / 7).toInt() + 1
+        return ((days / 7).toInt() + 1).coerceIn(1, 30)
     }
 
     fun weekStart(termStart: LocalDate, week: Int): LocalDate =

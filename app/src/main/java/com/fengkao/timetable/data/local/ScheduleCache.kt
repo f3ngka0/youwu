@@ -16,31 +16,75 @@ class ScheduleCache(directory: File) {
     private val file: File = File(directory, "schedule_cache.json")
     private val terms = File(directory, "schedule_terms")
     private val json = Json { ignoreUnknownKeys = true }
+    private var latestLoaded = false
+    private var latestCache: CachedSchedule? = null
+    private val termCache = HashMap<TermSpec, CachedSchedule?>()
 
     @Synchronized fun save(schedule: CachedSchedule): Boolean {
         val encoded = json.encodeToString(CachedSchedule.serializer(), schedule)
         // Preserve the pre-v1.5 single-file cache before replacing it with a new semester.
-        val legacy = read(file)
-        if (legacy != null) {
-            val previousFile = File(terms, "${legacy.xnm}_${legacy.term}.json")
-            if (!previousFile.exists()) writeAtomically(previousFile,
-                json.encodeToString(CachedSchedule.serializer(), legacy))
+        if (file.exists() && latestCache == null) {
+            val legacy = read(file)
+            if (legacy != null) {
+                val previousFile = File(terms, "${legacy.xnm}_${legacy.term}.json")
+                if (!previousFile.exists()) writeAtomically(previousFile,
+                    json.encodeToString(CachedSchedule.serializer(), legacy))
+            }
         }
         val latest = load()
+        val spec = TermSpec(schedule.xnm, schedule.term)
         val newerOrSame = TermCalculator.shouldReplaceLatest(
-            latest?.let { TermSpec(it.xnm, it.term) }, TermSpec(schedule.xnm, schedule.term))
+            latest?.let { TermSpec(it.xnm, it.term) }, spec)
         writeAtomically(File(terms, "${schedule.xnm}_${schedule.term}.json"), encoded)
-        if (newerOrSame) writeAtomically(file, encoded)
+        termCache[spec] = schedule
+        if (newerOrSame) {
+            writeAtomically(file, encoded)
+            latestCache = schedule
+            latestLoaded = true
+        }
         return newerOrSame
     }
 
-    @Synchronized fun load(): CachedSchedule? =
-        (listOfNotNull(read(file)) + terms.listFiles().orEmpty().mapNotNull(::read))
-            .maxWithOrNull(compareBy<CachedSchedule>({ TermSpec(it.xnm, it.term).rank }, { it.fetchedAt }))
+    @Synchronized fun load(): CachedSchedule? {
+        if (latestLoaded) return latestCache
+        val main = read(file)
+        // 先按文件名 rank 筛出最高学期文件，避免冷启动时把历史所有学期 JSON 全反序列化一遍
+        val termFiles = terms.listFiles().orEmpty()
+        var bestTermFile: File? = null
+        var bestRank = Int.MIN_VALUE
+        val unparsedFiles = mutableListOf<File>()
+        for (f in termFiles) {
+            val parts = f.nameWithoutExtension.split('_')
+            val xnm = parts.getOrNull(0)?.toIntOrNull()
+            val term = parts.getOrNull(1)?.toIntOrNull()
+            if (xnm != null && term != null) {
+                val r = TermSpec(xnm, term).rank
+                if (r > bestRank) {
+                    bestRank = r
+                    bestTermFile = f
+                }
+            } else {
+                unparsedFiles += f
+            }
+        }
+        val candidates = ArrayList<CachedSchedule>(3)
+        if (main != null) candidates += main
+        bestTermFile?.let(::read)?.let { candidates += it }
+        for (f in unparsedFiles) read(f)?.let { candidates += it }
+        val result = candidates.maxWithOrNull(compareBy<CachedSchedule>({ TermSpec(it.xnm, it.term).rank }, { it.fetchedAt }))
+        latestCache = result
+        latestLoaded = true
+        if (result != null) termCache[TermSpec(result.xnm, result.term)] = result
+        return result
+    }
 
-    @Synchronized fun load(term: TermSpec): CachedSchedule? =
-        read(File(terms, "${term.xnm}_${term.term}.json"))
+    @Synchronized fun load(term: TermSpec): CachedSchedule? {
+        if (term in termCache) return termCache[term]
+        val loaded = read(File(terms, "${term.xnm}_${term.term}.json"))
             ?: load()?.takeIf { it.xnm == term.xnm && it.term == term.term }
+        termCache[term] = loaded
+        return loaded
+    }
 
     private fun read(target: File): CachedSchedule? = runCatching {
         if (!target.exists()) null else json.decodeFromString(CachedSchedule.serializer(), target.readText())
@@ -57,7 +101,10 @@ class ScheduleCache(directory: File) {
         }
     }
 
-    fun clear() {
+    @Synchronized fun clear() {
+        latestLoaded = false
+        latestCache = null
+        termCache.clear()
         runCatching { file.delete() }
         runCatching { terms.deleteRecursively() }
     }

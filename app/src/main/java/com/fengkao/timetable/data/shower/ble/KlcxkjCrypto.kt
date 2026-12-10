@@ -5,122 +5,106 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 凯路设备域 AES 加解密——**纯 Kotlin 实现，不再依赖 `libklcxkjencry.so`**。
- *
- * ## 来源
- *
- * 逆向自 `libklcxkjencry.so`（等价实现参考 Funnyass_school 的 `KcxCrypto`），
- * 只覆盖本项目实际用到的接口：签名已由 [KlcxkjSigner] 承担，这里只管
- * **设备域 AES 解密**（结算写回 `clData`）。
- *
- * ## AES 参数（已逆向确认）
- *
- * - 算法：AES-128-ECB，密钥 `"20210118klcx@002"`
- * - 密文：标准 Base64（`=` 填充，无换行）
- * - 加密填充：PKCS#7；解密兼容 PKCS#7 与零填充（末字节为 0 按 C 字符串截断）
- *
- * ## 为什么必须保留这个能力
- *
- * 结算写回（`0x86`）的数据来自服务端 `clData` 的解密。缺了它，设备侧的离线
- * 记录清不掉，设备会停在 `state=3`（有遗留数据），**下次开阀报「设备正在使用中」**。
- * 早期版本误以为这一步「可选」，把它降级成恒 null，结果设备卡死无法再开阀。
- * 纯 Kotlin 实现后，既去掉了第三方 `.so`，又保住了完整结算闭环。
+ * 凯路设备域 AES 加解密（纯 Kotlin 实现，替代第三方 `libklcxkjencry.so`）。
+ * 算法：AES-128-ECB，密钥 `"20210118klcx@002"`，标准 Base64，兼容 PKCS#7（1..16）与零填充。
  */
 object KlcxkjCrypto {
 
     private const val AES_KEY = "20210118klcx@002"
+    private val KEY_SPEC = SecretKeySpec(AES_KEY.toByteArray(Charsets.US_ASCII), "AES")
+    private val B64_LUT = IntArray(128) { -1 }.apply {
+        for (i in 0..25) this['A'.code + i] = i
+        for (i in 0..25) this['a'.code + i] = 26 + i
+        for (i in 0..9) this['0'.code + i] = 52 + i
+        this['+'.code] = 62
+        this['/'.code] = 63
+    }
 
-    /** `.so` 已移除，改用纯 Kotlin 实现，恒为 true */
     val isAvailable: Boolean get() = true
-
-    /** 失败描述；纯 Kotlin 实现下恒为 null */
     val failureReason: String? get() = null
 
     /**
      * AES 解密（设备域 `clData`）。
-     *
-     * @return 解密后的明文；失败返回 null。
-     *   ⚠️ 明文格式是 `<前缀>-<dataHex>`，取 `-` 之后那段才是要写回设备的 0x86 数据。
+     * 明文格式 `<前缀>-<dataHex>`，取 `-` 之后作为 0x86 写回数据；失败返回 null。
      */
     fun decryptByAes(cipher: String): String? {
         if (cipher.isBlank()) return null
         return try {
             val decoded = base64Decode(cipher)
-            // native 行为：长度不是 16 倍数时解密直接失败，去填充作用在密文上。
-            val decrypted = if (decoded.size % 16 == 0 && decoded.isNotEmpty()) {
-                aesEcbDecrypt(decoded) ?: decoded
-            } else decoded
+            if (decoded.isEmpty() || decoded.size % 16 != 0) return null
+            val decrypted = aesEcbDecrypt(decoded) ?: return null
             stripPaddingToText(decrypted).takeIf { it.isNotEmpty() }
-        } catch (t: Throwable) {
-            BleLog.e("AES 解密失败", t)
+        } catch (_: Throwable) {
             null
         }
     }
-
-    // ── 内部实现 ──
 
     // The water meter protocol mandates this fixed-key mode for clData written back to hardware.
     @android.annotation.SuppressLint("GetInstance")
     private fun aesEcbDecrypt(data: ByteArray): ByteArray? = try {
         val cipher = Cipher.getInstance("AES/ECB/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(AES_KEY.toByteArray(Charsets.US_ASCII), "AES"))
+        cipher.init(Cipher.DECRYPT_MODE, KEY_SPEC)
         cipher.doFinal(data)
     } catch (_: Exception) {
         null
     }
 
     /**
-     * 去填充 + 转文本（对齐 native decryptByAES 语义）：
-     * - 末字节 last 满足 1..n 时校验末尾 last 字节是否都等于 last（PKCS#7），
-     *   不满足返回空串，满足则去掉；last==0 或 >n 视为无填充；
-     * - 最后按 C 字符串截断（到第一个 0x00）。
+     * AES-128 块长固定 16 字节，因此 PKCS#7 填充值严格落在 1..16（不能是 1..n，
+     * 否则 48 字节无填充 ASCII `'0'`(0x30=48) 会误判成非法填充导致结算失败）。
      */
     private fun stripPaddingToText(decrypted: ByteArray): String {
         val n = decrypted.size
         if (n == 0) return ""
         val last = decrypted[n - 1].toInt() and 0xFF
-        var effective = decrypted
-        if (last in 1..n) {
+        var end = n
+        if (last in 1..16 && last <= n) {
             val start = n - last
             for (i in n - 1 downTo start) {
                 if ((decrypted[i].toInt() and 0xFF) != last) return ""
             }
-            effective = decrypted.copyOf(n - last)
+            end = start
         }
-        val zeroIndex = effective.indexOfFirst { it.toInt() == 0 }
-        val end = if (zeroIndex >= 0) zeroIndex else effective.size
-        return String(effective, 0, end, Charsets.UTF_8)
+        for (i in 0 until end) {
+            if (decrypted[i].toInt() == 0) {
+                end = i
+                break
+            }
+        }
+        return if (end == 0) "" else String(decrypted, 0, end, Charsets.UTF_8)
     }
 
-    // ── Base64（对齐 native 所用公开实现：标准字母表、'=' 填充、遇 '=' 或非法字符停止） ──
-
-    private const val B64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-
-    private fun isBase64Char(c: Int): Boolean =
-        (c in 'A'.code..'Z'.code) || (c in 'a'.code..'z'.code) || (c in '0'.code..'9'.code) ||
-            c == '+'.code || c == '/'.code
-
     private fun base64Decode(input: String): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val quad = IntArray(4)
+        val maxLen = (input.length * 3) / 4 + 3
+        val out = ByteArray(maxLen)
+        var outPos = 0
+        var q0 = 0
+        var q1 = 0
+        var q2 = 0
         var cnt = 0
-        for (ch in input) {
-            val c = ch.code
-            if (c == '='.code || !isBase64Char(c)) break
-            quad[cnt++] = B64_ALPHABET.indexOf(ch)
-            if (cnt == 4) {
-                out.write(((quad[0] shl 2) or ((quad[1] and 0x30) shr 4)) and 0xFF)
-                out.write((((quad[1] and 0x0F) shl 4) or ((quad[2] and 0x3C) shr 2)) and 0xFF)
-                out.write((((quad[2] and 0x03) shl 6) or quad[3]) and 0xFF)
-                cnt = 0
+        for (i in 0 until input.length) {
+            val c = input[i].code
+            if (c == '='.code || c >= 128) break
+            val v = B64_LUT[c]
+            if (v < 0) break
+            when (cnt) {
+                0 -> { q0 = v; cnt = 1 }
+                1 -> { q1 = v; cnt = 2 }
+                2 -> { q2 = v; cnt = 3 }
+                else -> {
+                    out[outPos++] = (((q0 shl 2) or (q1 ushr 4)) and 0xFF).toByte()
+                    out[outPos++] = (((q1 and 0x0F) shl 4) or (q2 ushr 2)).toByte()
+                    out[outPos++] = (((q2 and 0x03) shl 6) or v).toByte()
+                    cnt = 0
+                }
             }
         }
         if (cnt == 2) {
-            out.write(((quad[0] shl 2) or ((quad[1] and 0x30) shr 4)) and 0xFF)
+            out[outPos++] = (((q0 shl 2) or (q1 ushr 4)) and 0xFF).toByte()
         } else if (cnt == 3) {
-            out.write(((quad[0] shl 2) or ((quad[1] and 0x30) shr 4)) and 0xFF)
-            out.write((((quad[1] and 0x0F) shl 4) or ((quad[2] and 0x3C) shr 2)) and 0xFF)
+            out[outPos++] = (((q0 shl 2) or (q1 ushr 4)) and 0xFF).toByte()
+            out[outPos++] = (((q1 and 0x0F) shl 4) or (q2 ushr 2)).toByte()
         }
-        return out.toByteArray()
+        return if (outPos == out.size) out else out.copyOf(outPos)
     }
 }

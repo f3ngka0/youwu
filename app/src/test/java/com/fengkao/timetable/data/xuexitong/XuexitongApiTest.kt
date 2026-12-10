@@ -53,7 +53,7 @@ class XuexitongApiTest {
         assertEquals("POST", request.method)
         val params = formParams(request.body.readUtf8())
         assertEquals("-1", params["fid"])
-        assertEquals(XuexitongCrypto.encrypt("13800138000"), params["uname"])
+        assertEquals("yYcVatS+4J+JGnm88UM56A==", params["uname"])
         assertEquals(XuexitongCrypto.encrypt("test1234"), params["password"])
         assertEquals("0", params["doubleFactorLogin"])
     }

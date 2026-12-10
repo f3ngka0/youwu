@@ -10,6 +10,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -29,6 +30,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -177,12 +179,12 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                     WelcomeStep.TEACHING -> TeachingSetup(main, mainModel)
                                     WelcomeStep.SERVICES -> {
                                         SettingsSection {
-                                            SetupAccountItem("喝水账户", Icons.Outlined.WaterDrop,
-                                                if (water.loggedIn) maskAccount(water.phone) else "慧生活798 · 连接饮水设备",
+                                            SetupAccountItem("喝水账户", AppIcons.Outlined.WaterDrop,
+                                                if (water.loggedIn) maskAccount(water.phone) else "慧生活798，连接饮水设备",
                                                 water.loggedIn, water.busy) { service = "water" }
                                             SettingsDivider()
-                                            SetupAccountItem("洗澡账户", Icons.Outlined.Shower,
-                                                if (shower.loggedIn) maskAccount(shower.phone) else "趣智校园 · 蓝牙开关水",
+                                            SetupAccountItem("洗澡账户", AppIcons.Outlined.Shower,
+                                                if (shower.loggedIn) maskAccount(shower.phone) else "趣智校园，蓝牙开关水",
                                                 shower.loggedIn, shower.busy) { service = "shower" }
                                             SettingsDivider()
                                             SetupAccountItem("学习通账户", Icons.Outlined.Notifications,
@@ -195,17 +197,17 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                             SettingsSwitchItem("显示周末", Icons.Outlined.DateRange,
                                                 "显示周六、周日", main.settings.showWeekend,
                                                 mainModel::setShowWeekend, divider = true, subtitleColor = InkMid)
-                                            SettingsSwitchItem("自动更新课程表", Icons.Outlined.Sync,
+                                            SettingsSwitchItem("自动更新课程表", AppIcons.Outlined.Sync,
                                                 "启动时同步，每 ${SyncScheduler.PERIOD_HOURS} 小时后台更新",
                                                 main.settings.autoSync, mainModel::setAutoSync, subtitleColor = InkMid)
                                         }
                                         SettingsSection("学期与作息") {
                                             val term = main.term ?: TermCalculator.autoTerm()
-                                            SettingsItem("第一周第一天", Icons.Outlined.Event,
+                                            SettingsItem("第一周第一天", AppIcons.Outlined.Event,
                                                 value = mainModel.termStartOf(main.settings, term).toString(), divider = true, valueColor = InkMid) { editor = "date" }
-                                            SettingsItem("学期周数", Icons.Outlined.CalendarMonth,
+                                            SettingsItem("学期周数", AppIcons.Outlined.CalendarMonth,
                                                 value = "${main.settings.termWeeks} 周", divider = true, valueColor = InkMid) { editor = "weeks" }
-                                            SettingsItem("上课时间", Icons.Outlined.Schedule,
+                                            SettingsItem("上课时间", AppIcons.Outlined.Schedule,
                                                 "查看并调整每一节课的时间") { editor = "periods" }
                                         }
                                         if (main.settings.passwordEnc.isBlank())
@@ -248,41 +250,37 @@ private fun WelcomeLayout(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .98f else 1f, tween(if (pressed) 80 else 160), label = "welcome-button")
-    Column(Modifier.fillMaxSize().background(appBackground())
+    NativeAtmosphereBackdrop(AtmosphereVariant.Hero) {
+    Column(Modifier.fillMaxSize()
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         .navigationBarsPadding().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 if (onBack != null) IconButton(onClick = onBack, enabled = backEnabled) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上一步", tint = InkDark)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "上一步", tint = SkyInkPrimary)
                 }
             }
-            Text("初次设置", color = InkMid, fontSize = 13.sp, modifier = Modifier.weight(1f))
-            Text("${step.ordinal + 1} / ${WelcomeStep.entries.size}", color = InkMid, fontSize = 12.sp)
+            Text("初次设置", color = SkyInkSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("${step.ordinal + 1} / ${WelcomeStep.entries.size}", color = SkyInkSecondary, fontSize = 12.sp)
         }
         WelcomeProgressBar(step)
         Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 16.dp)) {
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp,
                 modifier = Modifier.padding(bottom = 8.dp))
-            Button(onClick = onNext, enabled = nextEnabled, interactionSource = interaction,
-                modifier = Modifier.fillMaxWidth().height(52.dp).graphicsLayer { scaleX = scale; scaleY = scale },
-                shape = RoundedCornerShape(16.dp), colors = ButtonDefaults.buttonColors(containerColor = BrandGreen)) {
-                if (saving) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                else {
-                    AnimatedContent(nextLabel, transitionSpec = {
-                        fadeIn(tween(140)) togetherWith fadeOut(tween(100))
-                    }, label = "welcome-action-label") { label ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(Modifier.width(10.dp))
-                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp))
-                        }
-                    }
-                }
-            }
+            NativeGlowButton(
+                label = nextLabel,
+                onClick = onNext,
+                enabled = nextEnabled,
+                busy = saving,
+                icon = Icons.AutoMirrored.Outlined.ArrowForward,
+                brush = Brush.horizontalGradient(listOf(AccentAmber, AccentGlow)),
+                contentColor = AccentOnColor,
+                standaloneGlass = true,
+                glassTint = AccentAmber,
+            )
             Box(Modifier.fillMaxWidth().height(44.dp), contentAlignment = Alignment.Center) {
-                if (skip != null) TextButton(onClick = skip) { Text("暂时跳过", color = InkMid) }
+                if (skip != null) TextButton(onClick = skip) { Text("暂时跳过", color = SkyBottomInk) }
                 else {
                     val hint = when {
                         servicePage -> "可以稍后登录"
@@ -290,10 +288,11 @@ private fun WelcomeLayout(
                         step == WelcomeStep.READY -> "之后可在“我的”中修改设置"
                         else -> null
                     }
-                    if (hint != null) Text(hint, color = InkMid, fontSize = 12.sp)
+                    if (hint != null) Text(hint, color = SkyBottomInk, fontSize = 12.sp)
                 }
             }
         }
+    }
     }
 }
 
@@ -305,15 +304,15 @@ private fun WelcomeProgressBar(step: WelcomeStep) {
             val width = (maxWidth - 24.dp) / WelcomeStep.entries.size
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 WelcomeStep.entries.forEach { _ ->
-                    Box(Modifier.width(width).height(3.dp).clip(CircleShape).background(Hairline))
+                    Box(Modifier.width(width).height(3.dp).clip(CircleShape).background(SkyHairline))
                 }
             }
             Box(Modifier.offset(x = (width + 6.dp) * position).width(width).height(3.dp)
-                .clip(CircleShape).background(BrandGreen))
+                .clip(CircleShape).background(SkyAccent))
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             WelcomeStep.entries.forEach { item -> Text(item.label, Modifier.weight(1f),
-                color = if (item == step) BrandGreen else InkMid, textAlign = TextAlign.Center,
+                color = if (item == step) SkyAccent else SkyInkSecondary, textAlign = TextAlign.Center,
                 fontSize = 12.sp, fontWeight = if (item == step) FontWeight.SemiBold else FontWeight.Normal) }
         }
     }
@@ -329,12 +328,12 @@ private fun WelcomeBody(step: WelcomeStep, title: String, subtitle: String, isSe
             verticalArrangement = Arrangement.spacedBy(20.dp, if (centered) Alignment.CenterVertically else Alignment.Top)) {
             if (step != WelcomeStep.INTRO) Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(title, color = InkDark, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold,
+                    Text(title, color = SkyInkPrimary, fontSize = 27.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f))
-                    if (step == WelcomeStep.SERVICES && !isService) Text("可选", color = BrandGreen, fontSize = 12.sp,
-                        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(BrandGreenSoft).padding(horizontal = 10.dp, vertical = 5.dp))
+                    if (step == WelcomeStep.SERVICES && !isService) Text("可选", color = SkyAccent, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(SkyAccent.copy(alpha = 0.20f)).padding(horizontal = 10.dp, vertical = 5.dp))
                 }
-                Text(subtitle, color = InkMid, fontSize = 14.sp, lineHeight = 22.sp)
+                Text(subtitle, color = SkyInkSecondary, fontSize = 14.sp, lineHeight = 22.sp)
             }
             content()
         }
@@ -345,23 +344,30 @@ private fun WelcomeBody(step: WelcomeStep, title: String, subtitle: String, isSe
 private fun WelcomeIntro() {
     IntroReveal(0, scale = true) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.ic_app_logo), "有梧 App 图标", modifier = Modifier.size(128.dp))
+            Image(
+                painterResource(R.drawable.ic_app_logo),
+                "有梧 App 图标",
+                modifier = Modifier
+                    .size(88.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(22.dp)),
+            )
         }
     }
     IntroReveal(70) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(WelcomeStep.INTRO.title, color = InkDark, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold,
+            Text(WelcomeStep.INTRO.title, color = SkyInkPrimary, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-            Text(WelcomeStep.INTRO.subtitle, color = InkMid, fontSize = 14.sp, lineHeight = 22.sp,
+            Text(WelcomeStep.INTRO.subtitle, color = SkyInkSecondary, fontSize = 14.sp, lineHeight = 22.sp,
                 modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         }
     }
     IntroReveal(140) {
         SettingsSection {
-            WelcomeFeature("课程", "教务同步与课表", Icons.Outlined.CalendarMonth)
-            WelcomeFeature("喝水", "绑定常用饮水设备", Icons.Outlined.WaterDrop)
-            WelcomeFeature("洗澡", "蓝牙连接浴室热水器", Icons.Outlined.Shower)
+            WelcomeFeature("课程", "教务同步与课表", AppIcons.Outlined.CalendarMonth)
+            WelcomeFeature("喝水", "绑定常用饮水设备", AppIcons.Outlined.WaterDrop)
+            WelcomeFeature("洗澡", "蓝牙连接浴室热水器", AppIcons.Outlined.Shower)
         }
     }
 }
@@ -454,7 +460,14 @@ private fun SetupAccountItem(title: String, icon: ImageVector, subtitle: String,
 private fun ReadyMark() {
     Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
         Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
-            Image(painterResource(R.drawable.ic_app_logo), null, modifier = Modifier.size(64.dp))
+            Image(
+                painterResource(R.drawable.ic_app_logo),
+                null,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(12.dp)),
+            )
             Icon(Icons.Outlined.CheckCircle, "设置完成", tint = BrandGreen,
                 modifier = Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(CardWhite))
         }

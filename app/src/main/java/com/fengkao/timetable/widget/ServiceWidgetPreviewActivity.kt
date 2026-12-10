@@ -34,7 +34,7 @@ class ServiceWidgetPreviewActivity : ComponentActivity() {
             val slot = FrameLayout(this)
             column.addView(slot, LinearLayout.LayoutParams(dp(if (compact) 144 else 180), dp(if (compact) 144 else 180)))
             val visual = if (demo) ServiceWidgetVisual(service, if (shower) { if (longNames) "热水表-光华宿舍A区-5层-516" else "浴室 · 3号热水器" } else "教学楼一层 · 饮水机",
-                if (shower) "宿舍账户" else "", if (shower) "开启热水" else "启动饮水", "")
+                action = if (shower) "开启热水" else "启动饮水")
                 else ServiceWidgetVisual(service, null)
             slot.addView(ServiceWidgetUpdater.render(this, visual).apply(this, slot))
             if (!screenshot) column.addView(Button(this).apply {

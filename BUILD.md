@@ -1,48 +1,71 @@
-# 构建有梧
+# 从源码构建有梧
 
-面向需要自行构建的开发者。使用说明与功能截图见 [README.md](README.md)。
+本指南面向希望自行编译、运行离线演示版或适配其他学校教务系统的开发者。产品功能介绍请直接阅读 [README.md](README.md)。
 
-## 环境
+## 环境要求
 
-- JDK 17
-- Android SDK Platform 36、Build-Tools 36.0.0、Platform-Tools
-- Python 3.13（构建机）
-- Gradle 8.14.3，使用仓库内的 wrapper
+| 工具 | 版本要求 |
+| --- | --- |
+| JDK | 17（配置 `JAVA_HOME` 或在 Android Studio 中指定） |
+| Android SDK | Platform 36、Build-Tools 36.0.0、Platform-Tools |
+| Gradle | 使用仓库内置 Wrapper（8.14.3） |
 
-在 Android Studio 中打开项目，或设置 JAVA_HOME 并创建本机 local.properties，将 sdk.dir 指向 Android SDK。SDK、JDK 的路径由你的安装位置决定，不需要开发者原来的目录。
+在 Android Studio 中直接打开仓库，或在项目根目录创建 `local.properties` 并指定 `sdk.dir` 即可。项目为纯 Kotlin / Jetpack Compose 工程，无需额外安装 Python 或本地 NDK 环境。
 
-## 构建
+## 常用构建命令
 
-~~~powershell
+以下命令在项目根目录的 PowerShell 中执行（macOS / Linux 将 `.\gradlew.bat` 替换为 `./gradlew`）：
+
+```powershell
+# 运行全量单元测试
 .\gradlew.bat testDebugUnitTest
+
+# 构建调试包（输出至 app/build/outputs/apk/debug/）
 .\gradlew.bat assembleDebug
+
+# 构建正式压缩包（输出至 app/build/outputs/apk/release/，约 2.5 MB）
 .\gradlew.bat assembleRelease
-~~~
+```
 
-Debug 产物位于 app/build/outputs/apk/debug/。Release 位于 app/build/outputs/apk/release/，默认只包含 arm64-v8a。内嵌的 school-sdk MIT wheel 位于 vendor/，不需要额外下载本机私有 SDK 文件。
+安装调试包到已连接的设备或模拟器：
 
-## 服务配置和签名
+```powershell
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+```
 
-将 water.properties.example 复制为 water.properties，自行填写合法使用的饮水平台配置。缺失配置时仍可构建，喝水页提示未配置。真实文件不进入版本管理。
+## 离线演示包（Demo）
 
-将 keystore.properties.example 复制为 keystore.properties，填写自己的签名密钥路径和凭据。没有签名密钥时生成未签名 Release 包；发布可安装包需要正式签名。密钥库、密码和本机配置不得提交。
+项目提供独立的 `demo` 变体（包名 `com.fengkao.timetable.demo`），完全复用正式版界面并内置虚构的课表、天气、通知、笔记与水控设备数据。该变体移除了联网和蓝牙权限，不会读写正式版私有数据，适合截图和界面预览：
 
-## 离线演示与截图
-
-~~~powershell
+```powershell
 .\gradlew.bat assembleDemo
-adb install -r app/build/outputs/apk/demo/app-demo.apk
-adb shell am start -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.DemoActivity --es screen profile
-~~~
+adb install -r .\app\build\outputs\apk\demo\app-demo.apk
+adb shell am start -S -n com.fengkao.timetable.demo/com.fengkao.timetable.demo.DemoActivity --es screen today
+```
 
-演示包拥有独立 applicationId（com.fengkao.timetable.demo），使用生产界面与虚构数据，移除了联网和蓝牙权限。它不会读取正式应用的私有目录。screen 可选 welcome、login、water、water-login、shower、shower-login、profile，省略时打开课表。重新选择页面前先结束演示 Activity 或停止演示包，避免旧页面状态保留。
+`screen` 可选值：`today`（默认）、`schedule`、`water`、`shower`、`water-login`、`shower-login`、`welcome`、`login`。
 
-截图显示示例数据，只用于介绍功能。演示包不要作为正式服务安装包发布。
+> [!NOTE]
+> 演示包仅用于功能展示与界面验收，请勿作为正式安装包分发。
 
-## Widget 适配
+## 可选本机配置
 
-2×2、4×2 是启动器网格规格，实际外形取决于桌面行列与屏幕比例。当前实现按屏幕方向选择宿主宽高；Android 12 及以上对异常偏高的格子限制卡片高度，标准桌面上的正常缩放继续保留。Android 8–11 使用宿主原始尺寸。
+### 1. 饮水服务配置
 
-## 验证边界
+```powershell
+Copy-Item .\water.properties.example .\water.properties
+```
 
-单元测试使用本地模拟服务验证协议与状态处理。模拟器截图不证明真实短信、支付、蓝牙连接或现场开关水成功；发布前应在支持的现场设备上进行相应验证。
+在 `water.properties` 中填写合法使用的饮水平台 `API_GATEWAY`（HTTPS 地址）与 `API_CID`。缺失该文件不影响编译与运行，进入喝水页时会提示未配置。
+
+### 2. 正式发布签名
+
+```powershell
+Copy-Item .\keystore.properties.example .\keystore.properties
+```
+
+在 `keystore.properties` 中填入本机密钥库路径与凭据后再执行 `assembleRelease`。未配置时将产出未签名 APK。真实凭据、密钥库和本机配置文件均已被 `.gitignore` 忽略，请勿提交到仓库。
+
+## 适配其他高校
+
+教务登录与课表拉取逻辑集中在 [`JwxtClient.kt`](app/src/main/java/com/fengkao/timetable/data/JwxtClient.kt)（标准新正方教务接口）。如需适配其他采用同类教务系统的高校，修改 `DEFAULT_BASE_URL` 及对应接口路径即可，并可运行 [`JwxtClientTest.kt`](app/src/test/java/com/fengkao/timetable/data/JwxtClientTest.kt) 做离线协议回归测试。

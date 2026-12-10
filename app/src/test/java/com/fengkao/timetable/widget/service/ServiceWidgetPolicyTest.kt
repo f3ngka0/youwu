@@ -6,9 +6,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ServiceWidgetPolicyTest {
-    @Test fun staleStartCannotOpenAnActiveValve() {
+    @Test fun staleStartBlocksOwnActiveValveButAllowsOtherUsersUnclosedValve() {
         assertFalse(widgetOperationAllowed(WidgetOperation.START, true, true, false))
-        assertFalse(widgetOperationAllowed(WidgetOperation.START, true, false, false))
+        assertTrue(widgetOperationAllowed(WidgetOperation.START, true, false, false))
     }
     @Test fun pendingControlOnlyAllowsReadOnlyCheck() {
         assertFalse(widgetOperationAllowed(WidgetOperation.START, false, false, true))

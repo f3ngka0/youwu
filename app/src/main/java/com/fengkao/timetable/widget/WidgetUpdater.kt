@@ -23,18 +23,23 @@ object WidgetUpdater {
 
     suspend fun updateAll(context: Context) {
         val mgr = AppWidgetManager.getInstance(context) ?: return
+        if (!BaseWidgetProvider.anyBound(context)) {
+            WidgetAlarm.cancel(context)
+            return
+        }
         val snap = WidgetData.load(context)
         val weather = WidgetWeather.cached(context)
         pushAll(context, mgr, snap, weather)
         WidgetAlarm.scheduleNext(context, snap)
 
-        // 天气只在过期时补拉一次；拿到新值后仅重绘角标，不重复计算课表
+        // 天气只在过期时补拉一次；拿到新值后重新读取最新课表快照再推送，避免覆盖期间发生的分钟/课表更新
         if (!WidgetWeather.isFresh(context)) {
-            WidgetWeather.refreshAsync(context) { fresh ->
-                if (fresh != null) {
-                    runCatching {
-                        AppWidgetManager.getInstance(context)?.let { pushAll(context, it, snap, fresh) }
-                    }
+            val app = context.applicationContext
+            val fresh = WidgetWeather.refresh(app)
+            if (fresh != null) {
+                runCatching {
+                    val latestSnap = WidgetData.load(app)
+                    AppWidgetManager.getInstance(app)?.let { pushAll(app, it, latestSnap, fresh) }
                 }
             }
         }

@@ -31,8 +31,8 @@ sealed interface XuexitongRefresh {
 class XuexitongRepository(context: Context) {
 
     private val store = XuexitongStore(context)
-    private val cookieJar = XuexitongCookieJar(store.cookies()) { store.saveCookies(it) }
-    private val api = XuexitongApi(cookieJar = cookieJar)
+    private val cookieJar by lazy { XuexitongCookieJar(store.cookies()) { store.saveCookies(it) } }
+    private val api by lazy { XuexitongApi(cookieJar = cookieJar) }
     private val mutex = Mutex()
 
     fun phone(): String = store.phone()
@@ -134,7 +134,8 @@ class XuexitongRepository(context: Context) {
                 val merged = mergeNotices(fetched, old, read, first)
                 store.saveNotices(merged.notices)
                 store.setLastFetchAt(System.currentTimeMillis())
-                if (fetched.isNotEmpty()) store.setBaselineDone()
+                // 即使首次拉取为 0 条也标记基线完成，否则新用户收到第一条真实通知时会被误压制。
+                if (first) store.setBaselineDone()
                 store.setSessionExpired(false)
                 XuexitongRefresh.Success(
                     notices = merged.notices,

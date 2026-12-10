@@ -23,10 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.EditNote
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.NotificationsNone
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -35,6 +32,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -114,7 +112,7 @@ fun NoteViewSheet(
                     )
                 }
                 Icon(
-                    Icons.Outlined.EditNote,
+                    AppIcons.Outlined.EditNote,
                     "编辑",
                     tint = InkDark,
                     modifier = Modifier
@@ -124,7 +122,7 @@ fun NoteViewSheet(
                         .padding(8.dp),
                 )
                 Icon(
-                    Icons.Outlined.DeleteOutline,
+                    AppIcons.Outlined.DeleteOutline,
                     "删除",
                     tint = InkGray,
                     modifier = Modifier
@@ -145,7 +143,7 @@ fun NoteViewSheet(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Outlined.NotificationsNone, null, Modifier.size(15.dp), tint = InkMid)
+                    Icon(AppIcons.Outlined.NotificationsNone, null, Modifier.size(15.dp), tint = InkMid)
                     Spacer(Modifier.width(8.dp))
                     Text(
                         "提醒 ${formatRemind(note.remindAt)}" +
@@ -191,8 +189,13 @@ fun NoteViewSheet(
  */
 @Composable
 private fun NoteBigImage(path: String, onClick: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
-    if (bitmap == null) {
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            decodeSampledFile(path, 1080, 720)
+        }
+    }
+    val img = bitmap
+    if (img == null) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -202,11 +205,11 @@ private fun NoteBigImage(path: String, onClick: () -> Unit) {
                 .border(1.dp, GlassEdge, RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.Image, null, Modifier.size(22.dp), tint = InkGray)
+            Icon(AppIcons.Outlined.Image, null, Modifier.size(22.dp), tint = InkGray)
         }
         return
     }
-    val ratio = bitmap.width.toFloat() / bitmap.height.toFloat().coerceAtLeast(1f)
+    val ratio = img.width.toFloat() / img.height.toFloat().coerceAtLeast(1f)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val cap = 220.dp
         val natural = maxWidth / ratio
@@ -222,7 +225,7 @@ private fun NoteBigImage(path: String, onClick: () -> Unit) {
                 .clickable(onClick = onClick),
         ) {
             Image(
-                bitmap.asImageBitmap(),
+                img.asImageBitmap(),
                 contentDescription = "笔记图片",
                 modifier = Modifier.fillMaxSize(),
                 // 长图从顶部裁：笔记重点通常在第一行
@@ -236,7 +239,12 @@ private fun NoteBigImage(path: String, onClick: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FullScreenImage(path: String, onDismiss: () -> Unit) {
-    val bitmap = remember(path) { runCatching { BitmapFactory.decodeFile(path) }.getOrNull() }
+    val bitmap by produceState<android.graphics.Bitmap?>(initialValue = null, path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            decodeSampledFile(path, 1440, 2560)
+        }
+    }
+    val img = bitmap
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -247,9 +255,9 @@ private fun FullScreenImage(path: String, onDismiss: () -> Unit) {
                 .background(Color.Black)
                 .clickable(onClick = onDismiss),
         ) {
-            if (bitmap != null) {
+            if (img != null) {
                 Image(
-                    bitmap.asImageBitmap(),
+                    img.asImageBitmap(),
                     contentDescription = "笔记图片",
                     modifier = Modifier
                         .fillMaxSize()

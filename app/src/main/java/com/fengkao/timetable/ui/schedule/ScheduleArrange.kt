@@ -272,7 +272,6 @@ class ArrangeState(
                         slots = slots.toMutableList().also {
                             it[activeIndex] = ArrangeSlot(baseDay, newStart, baseEnd)
                         }
-                        markDragged()
                     }
 
                     ArrangeDragMode.BOTTOM -> {
@@ -281,7 +280,6 @@ class ArrangeState(
                         slots = slots.toMutableList().also {
                             it[activeIndex] = ArrangeSlot(baseDay, baseStart, newEnd)
                         }
-                        markDragged()
                     }
                 }
             }
@@ -292,15 +290,6 @@ class ArrangeState(
 
     /** 当前手势模式（Down 时确定，Drag 时复用同一分支） */
     private var hitMode: ArrangeDragMode = ArrangeDragMode.NEW
-
-    /** 拉伸后让 baseEnd/baseStart 跟着走，否则连续拖会不断叠加同一段位移 */
-    private fun markDragged() {
-        val cur = slots[activeIndex.coerceIn(0, slots.lastIndex)]
-        baseStart = cur.start
-        baseEnd = cur.end
-        anchorPeriod = cur.start
-        anchorDay = cur.day
-    }
 
     fun build(): List<CustomCourse> = slots.map { s ->
         CustomCourse(

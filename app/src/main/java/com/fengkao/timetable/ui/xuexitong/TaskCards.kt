@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -45,7 +46,11 @@ import com.fengkao.timetable.data.xuexitong.TaskKind
 import com.fengkao.timetable.data.xuexitong.TaskStatus
 import com.fengkao.timetable.data.xuexitong.XuexitongNotice
 import com.fengkao.timetable.ui.glass.liquidPress
+import com.fengkao.timetable.ui.theme.AccentAmber
 import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.MonoTabularStyle
+import com.fengkao.timetable.ui.theme.NothingRed
+import com.fengkao.timetable.ui.theme.SignalSuccess
 
 /**
  * 待办卡：一张卡 = 同一份作业/考试的所有提醒（可能 1~3 条通知）。
@@ -58,13 +63,11 @@ import com.fengkao.timetable.ui.theme.IsDark
 @Composable
 fun TaskCard(
     task: TaskItem,
-    courses: List<CourseBlock>,
     now: Long,
-    onOpenChaoxing: () -> Unit,
     done: Boolean = false,
     onToggleDone: () -> Unit = {},
 ) {
-    val visual = remember(task.courseName, courses) {
+    val visual = remember(task.courseName, task.title) {
         courseVisual(NoticeFormat.shortCourse(task.courseName).ifBlank { task.title })
     }
     val closed = task.status == TaskStatus.CLOSED
@@ -75,15 +78,12 @@ fun TaskCard(
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (done) NoticeCapsule else NoticeCard)
-            .border(
-                1.dp,
-                if (done) Color.Transparent else if (IsDark) NoticeHairline else Color.White,
-                RoundedCornerShape(20.dp),
-            )
+            .graphicsLayer { alpha = if (done) 0.72f else 1f }
+            .clip(RoundedCornerShape(22.dp))
+            .background(if (done) NoticeCardDone else NoticeCardNothing)
+            .border(1.dp, NoticeBorderNothing, RoundedCornerShape(22.dp))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
             // ── ① 课程归属 ＋ 倒计时
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -101,48 +101,45 @@ fun TaskCard(
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    // 只留这一个权重：课程名吃掉所有余量，右侧状态胶囊才能钉在行尾。
-                    // 之前这里 fill=false 再补一个 Spacer(weight(1f))，两段权重平分余量，
-                    //「已完成」胶囊的位置就随课程名长短左右漂移。
                     modifier = Modifier.weight(1f),
                 )
-                // 「考试」这种类型才单独打标；「作业」是绝大多数，每张卡都打一遍就是噪音
                 if (!done && !closed && task.kind == TaskKind.EXAM) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         "考试",
-                        color = NoticeBlue,
+                        color = NothingRed,
                         fontSize = 10.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .background(NoticeBlueSoft)
+                            .background(NoticeDangerBg)
+                            .border(1.dp, NoticeDangerBorder, RoundedCornerShape(6.dp))
                             .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                 }
                 Spacer(Modifier.width(6.dp))
                 when {
-                    // 已完成状态只由标题行尾那颗按钮表达，这里不再重复一个「✓ 已完成」胶囊
                     done -> Unit
-                    closed -> StatusTag("已结束", NoticeMeta, NoticeCapsule)
+                    closed -> StatusTag("已结束", NoticeMeta, NoticeCapsule, borderColor = NoticeBorderNothing)
                     hasCountdown -> StatusTag(
-                        if (urgent) "⏰ $countdown" else countdown,
-                        if (urgent) Color(0xFFE94814) else NoticeSub,
-                        if (urgent) Color(0xFFFFF1EC) else NoticeCapsule,
-                        borderColor = if (urgent) Color(0x33E94814) else null,
+                        text = countdown,
+                        fg = if (urgent) NothingRed else NoticeSub,
+                        bg = if (urgent) NoticeDangerBg else NoticeCapsule,
+                        borderColor = if (urgent) NoticeDangerBorder else NoticeBorderNothing,
+                        showDot = urgent,
                     )
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(7.dp))
 
             // ── ② 标题
             Text(
                 task.title.ifBlank { "学习通任务" },
                 color = if (done) NoticeFaint else NoticeInk,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
                 lineHeight = 22.sp,
                 maxLines = 2,
@@ -151,18 +148,16 @@ fun TaskCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
 
             // ── ③ 截止时间（左）｜ 标记完成（右）
-            // 按钮必须待在这一行：它是这张卡唯一的操作，占满标题行右端会把
-            // 两行正文都挤窄，长作业名更容易折行。
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     TaskFormat.deadlineText(task),
                     color = NoticeFaint,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MonoTabularStyle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -175,18 +170,13 @@ fun TaskCard(
 }
 
 /**
- *「标记完成 / 已完成」胶囊：替代原来标题左侧的圆形勾选框。
- *
- * 勾选框会给每张卡的标题前面留 32dp 空白，作业名和时间就不在一条左边线上；
- * 改成底部行尾的胶囊后，左边缘干净，右边缘也稳定。
+ *「标记完成 / 已完成」胶囊：Nothing 高对比实色按钮，已完成压暗退居次要层级。
  */
 @Composable
 private fun DoneToggle(done: Boolean, onToggle: () -> Unit) {
-    // 外观与「去提交 ↗」完全同一套（浅蓝底 + 蓝粗体），否则灰底灰字看起来像标签、
-    // 不像按钮，用户不会去点它。
     Text(
         if (done) "✓ 已完成" else "标记完成",
-        color = if (done) Color.White else Color(0xFF1560BD),
+        color = if (done) NoticeSub else NoticeActionFg,
         fontSize = 12.sp,
         lineHeight = 16.sp,
         fontWeight = FontWeight.Bold,
@@ -194,28 +184,28 @@ private fun DoneToggle(done: Boolean, onToggle: () -> Unit) {
         softWrap = false,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (done) NoticeBlue else Color(0xFFE5F2FF))
+            .background(if (done) NoticeCapsule else NoticeActionBg)
+            .then(
+                if (done) Modifier.border(1.dp, NoticeBorderNothing, RoundedCornerShape(50))
+                else Modifier
+            )
             .liquidPress(pressedScale = 0.92f, onClick = onToggle)
-            .padding(horizontal = 13.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = 7.dp),
     )
 }
 
-/** 右上角状态胶囊：11sp 粗体，浅底细边，和对照稿的 rounded-full 一致。 */
+/** 右上角状态胶囊：等宽数值 + 可选 NothingRed 焦点圆点。 */
 @Composable
 private fun StatusTag(
     text: String,
     fg: Color,
     bg: Color,
     borderColor: Color? = null,
+    showDot: Boolean = false,
 ) {
-    Text(
-        text,
-        color = fg,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        fontWeight = FontWeight.Bold,
-        maxLines = 1,
-        softWrap = false,
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
@@ -224,7 +214,21 @@ private fun StatusTag(
                 else Modifier
             )
             .padding(horizontal = 9.dp, vertical = 3.dp),
-    )
+    ) {
+        if (showDot) {
+            Box(Modifier.size(5.dp).clip(CircleShape).background(NothingRed))
+        }
+        Text(
+            text,
+            color = fg,
+            fontSize = 10.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = FontWeight.Bold,
+            style = MonoTabularStyle,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
 }
 
 /**
@@ -240,7 +244,6 @@ private fun StatusTag(
 fun ChangeCard(
     change: ScheduleChange,
     onApply: () -> Unit,
-    onOpenChaoxing: () -> Unit,
     applied: Boolean = false,
 ) {
     var showRaw by remember(change.noticeId) { mutableStateOf(false) }
@@ -252,20 +255,20 @@ fun ChangeCard(
         )
     }
     val (badgeText, accent) = when (change.kind) {
-        ChangeKind.MOVE -> "调课" to NoticeBlue
-        ChangeKind.SWAP -> "互调" to Color(0xFFB7791F)
-        ChangeKind.CANCEL -> "停课" to NoticeDangerFg
+        ChangeKind.MOVE -> "调课" to NoticeInk
+        ChangeKind.SWAP -> "互调" to AccentAmber
+        ChangeKind.CANCEL -> "停课" to NothingRed
         ChangeKind.SYNC_HINT -> "待确认" to NoticeMeta
     }
 
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(NoticeCard)
-            .border(1.dp, if (IsDark) NoticeHairline else Color.White, RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
+            .background(NoticeCardNothing)
+            .border(1.dp, NoticeBorderNothing, RoundedCornerShape(22.dp))
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+        Column(Modifier.fillMaxWidth().padding(15.dp)) {
             // ── ① 课程色圆点 + 课程名 + 异动类型（左）｜ 发布日期（右）
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -289,24 +292,28 @@ fun ChangeCard(
                 Text(
                     badgeText,
                     color = accent,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     lineHeight = 14.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(accent.copy(alpha = 0.10f))
-                        .border(1.dp, accent.copy(alpha = 0.20f), RoundedCornerShape(50))
+                        .background(if (change.kind == ChangeKind.CANCEL) NoticeDangerBg else NoticeCapsule)
+                        .border(
+                            1.dp,
+                            if (change.kind == ChangeKind.CANCEL) NoticeDangerBorder else NoticeBorderNothing,
+                            RoundedCornerShape(50),
+                        )
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     NoticeFormat.relativeTime(change.notice.timeMillis),
                     color = NoticeFaint,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MonoTabularStyle,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -370,22 +377,23 @@ fun ChangeCard(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "查看原文",
-                    color = NoticeBlue,
+                    color = NoticeSub,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(NoticeBlueSoft)
+                        .background(NoticeCapsule)
+                        .border(1.dp, NoticeBorderNothing, RoundedCornerShape(50))
                         .liquidPress(pressedScale = 0.94f, onClick = { showRaw = true })
                         .padding(horizontal = 13.dp, vertical = 6.dp),
                 )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    if (applied) "✓ 已写入课表" else "改课表",
-                    color = if (applied) Color(0xFF047857) else Color.White,
+                    if (applied) "✓ 已写入课表" else "写入课表",
+                    color = if (applied) SignalSuccess else NoticeActionFg,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
                     fontWeight = FontWeight.Bold,
@@ -393,12 +401,12 @@ fun ChangeCard(
                     softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (applied) Color(0xFFECFDF5) else NoticeBlue)
+                        .background(if (applied) SignalSuccess.copy(alpha = 0.14f) else NoticeActionBg)
                         .then(
-                            if (applied) Modifier
+                            if (applied) Modifier.border(1.dp, SignalSuccess.copy(alpha = 0.35f), RoundedCornerShape(50))
                             else Modifier.liquidPress(pressedScale = 0.94f, onClick = onApply)
                         )
-                        .padding(horizontal = 13.dp, vertical = 6.dp),
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                 )
             }
         }
@@ -425,8 +433,9 @@ private fun NoticeRawDialog(notice: XuexitongNotice, onDismiss: () -> Unit) {
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 22.dp)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color.White)
+                .clip(RoundedCornerShape(24.dp))
+                .background(if (IsDark) Color(0xFF14171F) else Color.White)
+                .border(1.dp, NoticeBorderNothing, RoundedCornerShape(24.dp))
                 .padding(18.dp),
         ) {
             Text(
@@ -444,11 +453,11 @@ private fun NoticeRawDialog(notice: XuexitongNotice, onDismiss: () -> Unit) {
                 color = NoticeMeta,
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
+                style = MonoTabularStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.height(12.dp))
-            // 原文可选中复制：用户常常要拿作业要求去别处粘贴
             SelectionContainer {
                 Text(
                     NoticeFormat.cleanContent(notice.content, notice.title).ifBlank { "（原文为空）" },
@@ -465,15 +474,15 @@ private fun NoticeRawDialog(notice: XuexitongNotice, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Text(
                     "关闭",
-                    color = NoticeBlue,
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp,
+                    color = NoticeActionFg,
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(NoticeBlueSoft)
+                        .background(NoticeActionBg)
                         .liquidPress(pressedScale = 0.94f, onClick = onDismiss)
                         .padding(horizontal = 18.dp, vertical = 7.dp),
                 )
@@ -494,7 +503,8 @@ private fun CompareBlock(    oldLabel: String,
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (IsDark) NoticeCapsule else Color(0xFFF5F7FA))
+            .background(if (IsDark) Color(0x45FFFFFF).copy(alpha = 0.05f) else Color(0xFFF5F7FA))
+            .border(1.dp, NoticeBorderNothing, RoundedCornerShape(14.dp))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -513,7 +523,7 @@ private fun CompareBlock(    oldLabel: String,
                 color = NoticeFaint,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
-                fontWeight = FontWeight.Medium,
+                style = MonoTabularStyle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 textDecoration = TextDecoration.LineThrough,
@@ -524,7 +534,8 @@ private fun CompareBlock(    oldLabel: String,
                 .padding(horizontal = 6.dp)
                 .size(24.dp)
                 .clip(CircleShape)
-                .background(if (IsDark) NoticeCard else Color.White),
+                .background(if (IsDark) NoticeCardNothing else Color.White)
+                .border(1.dp, NoticeBorderNothing, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Text("➔", color = NoticeFaint, fontSize = 11.sp, lineHeight = 13.sp)
@@ -533,13 +544,13 @@ private fun CompareBlock(    oldLabel: String,
             Modifier
                 .weight(1.45f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(if (IsDark) Color(0xFF16324F) else Color(0xFFEFF6FF))
-                .border(1.dp, NoticeBlue.copy(alpha = 0.22f), RoundedCornerShape(12.dp))
+                .background(NoticeDangerBg)
+                .border(1.dp, NoticeDangerBorder, RoundedCornerShape(12.dp))
                 .padding(horizontal = 8.dp, vertical = 7.dp),
         ) {
             Text(
                 newLabel,
-                color = NoticeBlue,
+                color = NothingRed,
                 fontSize = 10.sp,
                 lineHeight = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -552,15 +563,16 @@ private fun CompareBlock(    oldLabel: String,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
                 fontWeight = FontWeight.Bold,
+                style = MonoTabularStyle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 newPlace,
-                color = if (IsDark) NoticeBlueSoft else Color(0xFF1D4ED8),
+                color = NoticeSub,
                 fontSize = 11.sp,
                 lineHeight = 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -575,7 +587,8 @@ private fun CancelBlock(change: ScheduleChange) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (IsDark) NoticeCapsule else Color(0xFFF5F7FA))
+            .background(if (IsDark) Color(0x45FFFFFF).copy(alpha = 0.05f) else Color(0xFFF5F7FA))
+            .border(1.dp, NoticeBorderNothing, RoundedCornerShape(14.dp))
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -597,7 +610,7 @@ private fun CancelBlock(change: ScheduleChange) {
                 color = NoticeSub,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
-                fontWeight = FontWeight.Medium,
+                style = MonoTabularStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textDecoration = TextDecoration.LineThrough,
@@ -606,7 +619,7 @@ private fun CancelBlock(change: ScheduleChange) {
         Text("➔", color = NoticeFaint, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 8.dp))
         Text(
             "暂停一次",
-            color = NoticeDangerFg,
+            color = NothingRed,
             fontSize = 12.sp,
             lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
@@ -615,7 +628,7 @@ private fun CancelBlock(change: ScheduleChange) {
             modifier = Modifier
                 .clip(RoundedCornerShape(12.dp))
                 .background(NoticeDangerBg)
-                .border(1.dp, NoticeDangerFg.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
+                .border(1.dp, NoticeDangerBorder, RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         )
     }

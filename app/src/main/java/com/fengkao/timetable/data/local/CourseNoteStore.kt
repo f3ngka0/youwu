@@ -26,16 +26,6 @@ class CourseNoteStore(context: Context) {
         json.decodeFromString(ListSerializer(CourseNote.serializer()), file.readText())
     }.getOrDefault(emptyList())
 
-    fun forCourse(course: String): List<CourseNote> =
-        all().filter { it.course == course }.sortedWith(
-            compareBy<CourseNote>(
-                // 有提醒且未完成的排前面：那才是「要办的事」
-                { if (!it.done && it.remindAt != null) 0 else 1 },
-                { it.remindAt ?: Long.MAX_VALUE },
-                { -it.updatedAt },
-            )
-        )
-
     fun save(notes: List<CourseNote>) {
         runCatching {
             file.writeText(json.encodeToString(ListSerializer(CourseNote.serializer()), notes))

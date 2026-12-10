@@ -1,6 +1,7 @@
 package com.fengkao.timetable.data.model
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 /**
  * 一门课程在课表中的一个“格子”：第 dayOfWeek 天的第 startPeriod..endPeriod 节，
@@ -18,12 +19,21 @@ data class CourseBlock(
     val weeks: List<Int>,
     val weeksText: String,
     val className: String = "",
+    val isCustom: Boolean = false,
 ) {
     fun coversWeek(week: Int): Boolean = week in weeks
 
-    /** 本地管理（隐藏/恢复）用的稳定标识：同一门课的同一格子 */
-    val stableKey: String
-        get() = listOf(name, dayOfWeek, startPeriod, endPeriod, teacher, className).joinToString("|")
+    /** 本地管理（隐藏/恢复）用的稳定标识：同一门课的同一格子（区分手动课与教务课，避免互盖） */
+    @Transient
+    val stableKey: String = buildString(name.length + teacher.length + className.length + 20) {
+        append(name).append('|')
+        append(dayOfWeek).append('|')
+        append(startPeriod).append('|')
+        append(endPeriod).append('|')
+        append(teacher).append('|')
+        append(className)
+        if (isCustom) append("|custom")
+    }
 }
 
 @Serializable
@@ -69,8 +79,21 @@ data class PeriodTime(
     val endHour: Int,
     val endMinute: Int,
 ) {
-    fun startText(): String = "%02d:%02d".format(startHour, startMinute)
-    fun endText(): String = "%02d:%02d".format(endHour, endMinute)
+    @Transient
+    private val startFormatted: String = formatHm(startHour, startMinute)
+    @Transient
+    private val endFormatted: String = formatHm(endHour, endMinute)
+
+    fun startText(): String = startFormatted
+    fun endText(): String = endFormatted
+}
+
+private fun formatHm(hour: Int, minute: Int): String = buildString(5) {
+    if (hour in 0..9) append('0')
+    append(hour)
+    append(':')
+    if (minute in 0..9) append('0')
+    append(minute)
 }
 
 /** 用户手动添加的课程（本地，独立于教务同步数据，合并进课表显示） */
@@ -88,13 +111,21 @@ data class CustomCourse(
     val evenOnly: Boolean = false,
 ) {
     fun toCourseBlock(): CourseBlock {
-        val weeks = (startWeek..endWeek).filter {
-            if (oddOnly) it % 2 == 1 else if (evenOnly) it % 2 == 0 else true
+        val loP = minOf(startPeriod, endPeriod).coerceAtLeast(1)
+        val hiP = maxOf(startPeriod, endPeriod).coerceAtLeast(loP)
+        val loW = minOf(startWeek, endWeek).coerceAtLeast(1)
+        val hiW = maxOf(startWeek, endWeek).coerceAtLeast(loW)
+        val weeks = if (oddOnly && evenOnly) {
+            emptyList()
+        } else {
+            (loW..hiW).filter {
+                if (oddOnly) it % 2 == 1 else if (evenOnly) it % 2 == 0 else true
+            }
         }
         return CourseBlock(
             name = name, place = place, teacher = teacher, campus = "",
-            dayOfWeek = dayOfWeek, startPeriod = startPeriod, endPeriod = endPeriod,
-            weeks = weeks, weeksText = "",
+            dayOfWeek = dayOfWeek.coerceIn(1, 7), startPeriod = loP, endPeriod = hiP,
+            weeks = weeks, weeksText = "", isCustom = true,
         )
     }
 }
@@ -129,8 +160,7 @@ enum class NoteKind(val label: String) {
     POINT("考点"),
 }
 
-/** 学校作息时间表（默认 12 节） */
-fun defaultPeriodTimes(): List<PeriodTime> = listOf(
+private val DEFAULT_PERIOD_TIMES: List<PeriodTime> = listOf(
     PeriodTime(1, 8, 0, 8, 40),
     PeriodTime(2, 8, 45, 9, 25),
     PeriodTime(3, 9, 35, 10, 15),
@@ -144,3 +174,6 @@ fun defaultPeriodTimes(): List<PeriodTime> = listOf(
     PeriodTime(11, 20, 15, 20, 55),
     PeriodTime(12, 21, 5, 21, 45),
 )
+
+/** 学校作息时间表（默认 12 节，复用静态不可变列表避免重复分配） */
+fun defaultPeriodTimes(): List<PeriodTime> = DEFAULT_PERIOD_TIMES

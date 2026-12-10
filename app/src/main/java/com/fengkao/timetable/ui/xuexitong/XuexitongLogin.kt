@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Logout
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -93,7 +91,7 @@ internal fun XuexitongLogin(
             trailingIcon = {
                 IconButton(onClick = { showPassword = !showPassword }) {
                     Icon(
-                        if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                        if (showPassword) AppIcons.Outlined.VisibilityOff else AppIcons.Outlined.Visibility,
                         if (showPassword) "隐藏密码" else "显示密码",
                         tint = InkGray,
                     )
@@ -172,7 +170,7 @@ internal fun XuexitongAccountPage(state: XuexitongUiState, model: XuexitongViewM
         SettingsSection(danger = true) {
             SettingsItem(
                 "退出学习通账户",
-                Icons.AutoMirrored.Outlined.Logout,
+                AppIcons.AutoMirrored.Outlined.Logout,
                 enabled = !state.busy,
                 danger = true,
             ) { model.logout() }

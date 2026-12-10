@@ -1,0 +1,39 @@
+# Baseline Profile for Youwu Timetable:
+# Covers cold start (Application/Activity/Bootstrap/Splash), Home/Service/Schedule tabs,
+# Liquid Glass / HorizonBackdrop rendering, local stores, and Notice Center.
+HSPLcom/fengkao/timetable/TimetableApp;->**(**)**
+HSPLcom/fengkao/timetable/AppContainer;->**(**)**
+HSPLcom/fengkao/timetable/MainActivity;->**(**)**
+HSPLcom/fengkao/timetable/MainActivityKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/MainViewModel;->**(**)**
+HSPLcom/fengkao/timetable/ui/MainViewModel$**;->**(**)**
+HSPLcom/fengkao/timetable/ui/MainScaffoldKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/ColdStartSplashKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/HorizonBackdropKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/HorizonBitmapCache;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/HorizonImageBackdrop;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/ThemeKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/ColorsKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/theme/NativeComponentsKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/glass/FlClashLiquidGlassKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/glass/LiquidGlassDockKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/today/TodayScreenKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/schedule/ScheduleScreenKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/schedule/ScheduleGridKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/service/ServiceScreenKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/discover/DiscoverScreenKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/stats/StatsScreenKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/stats/StatsCalculator;->**(**)**
+HSPLcom/fengkao/timetable/ui/xuexitong/NoticeCenterSheetKt;->**(**)**
+HSPLcom/fengkao/timetable/ui/xuexitong/XuexitongViewModel;->**(**)**
+HSPLcom/fengkao/timetable/data/TermCalculator;->**(**)**
+HSPLcom/fengkao/timetable/data/local/SettingsStore;->**(**)**
+HSPLcom/fengkao/timetable/data/local/ScheduleCache;->**(**)**
+HSPLcom/fengkao/timetable/data/xuexitong/NoticeFormat;->**(**)**
+HSPLcom/fengkao/timetable/data/xuexitong/NoticeExtract;->**(**)**
+Lcom/kyant/backdrop/DrawBackdropNode;
+Lcom/kyant/backdrop/DrawBackdropElement;
+Lcom/kyant/backdrop/backdrops/LayerBackdrop;
+Lcom/kyant/backdrop/backdrops/LayerBackdropNode;
+HSPLcom/kyant/backdrop/**;->**(**)**
+HSPLcom/kyant/shapes/**;->**(**)**

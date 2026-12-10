@@ -45,6 +45,7 @@ object BleFrame {
      * @param data 载荷，可为空
      */
     fun build(cmd: Int, data: ByteArray = ByteArray(0)): ByteArray {
+        require(data.size <= 252) { "BLE frame payload too large: ${data.size}" }
         val len = data.size + 3
         val frame = ByteArray(data.size + 8)
         frame[0] = HEAD.toByte()
@@ -83,10 +84,25 @@ object BleFrame {
      */
     fun parseWire(wire: ByteArray): ByteArray? {
         if (wire.isEmpty() || wire.last().toInt() and 0xFF != WIRE_END) return null
-        val start = if (wire[0].toInt() and 0xFF == WIRE_START) 1 else 0
-        val hexLen = wire.size - start - 1
-        if (hexLen <= 0 || hexLen % 2 != 0) return null
-        val frame = fromHex(String(wire, start, hexLen, Charsets.US_ASCII)) ?: return null
+        var end = wire.size - 1
+        while (end > 0 && (wire[end - 1].toInt() and 0xFF == 0x0D)) end--
+        val hashIdx = run {
+            var idx = -1
+            for (i in 0 until end) {
+                if (wire[i].toInt() and 0xFF == WIRE_START) idx = i
+            }
+            idx
+        }
+        val start = if (hashIdx >= 0) hashIdx + 1 else 0
+        val hexLen = end - start
+        if (hexLen < 16 || hexLen % 2 != 0) return null
+        val frame = ByteArray(hexLen / 2)
+        for (i in frame.indices) {
+            val hi = hexValByte(wire[start + i * 2].toInt() and 0xFF)
+            val lo = hexValByte(wire[start + i * 2 + 1].toInt() and 0xFF)
+            if (hi < 0 || lo < 0) return null
+            frame[i] = ((hi shl 4) or lo).toByte()
+        }
         return if (verify(frame)) frame else null
     }
 
@@ -142,17 +158,12 @@ object BleFrame {
         return out
     }
 
-    private fun hexVal(c: Char): Int? = when (c) {
-        in '0'..'9' -> c - '0'
-        in 'a'..'f' -> c - 'a' + 10
-        in 'A'..'F' -> c - 'A' + 10
-        else -> null
+    private fun hexValByte(b: Int): Int = when (b) {
+        in '0'.code..'9'.code -> b - '0'.code
+        in 'a'.code..'f'.code -> b - 'a'.code + 10
+        in 'A'.code..'F'.code -> b - 'A'.code + 10
+        else -> -1
     }
 
-    /** 取 4 字节大端整数（协议里金额、accountId 等都是这个序） */
-    fun intAt(data: ByteArray, offset: Int): Int {
-        var v = 0
-        for (i in 0 until 4) v = (v shl 8) or (data[offset + i].toInt() and 0xFF)
-        return v
-    }
+    private fun hexVal(c: Char): Int? = hexValByte(c.code).takeIf { it >= 0 }
 }

@@ -6,8 +6,12 @@ import java.nio.charset.StandardCharsets
 
 /** 将扫码结果或手动输入收敛为可存储的设备编号。 */
 object DeviceIdParser {
-    private val deviceKeyPattern = Regex(
-        """(?:[?&#;,\s{]|^)[\"']?(?:did|deviceId|device_id|id)[\"']?\s*(?:=|:)\s*[\"']?([^&#/,}\s\"']+)""",
+    private val explicitDeviceKeyPattern = Regex(
+        """(?:[?&#;,\s{]|^)[\"']?(?:did|deviceId|device_id)[\"']?\s*(?:=|:)\s*[\"']?([^&#/,}\s\"']+)""",
+        RegexOption.IGNORE_CASE
+    )
+    private val fallbackIdKeyPattern = Regex(
+        """(?:[?&#;,\s{]|^)[\"']?id[\"']?\s*(?:=|:)\s*[\"']?([^&#/,}\s\"']+)""",
         RegexOption.IGNORE_CASE
     )
     private val explicitPathMarkers = setOf("device", "devices", "did", "bind", "binding", "q", "qr")
@@ -19,7 +23,8 @@ object DeviceIdParser {
         if (input.isBlank()) return ""
 
         val decoded = decode(input)
-        val fromKey = deviceKeyPattern.find(decoded)?.groupValues?.getOrNull(1)
+        val fromKey = explicitDeviceKeyPattern.find(decoded)?.groupValues?.getOrNull(1)
+            ?: fallbackIdKeyPattern.find(decoded)?.groupValues?.getOrNull(1)
         val fromPath = if (fromKey == null) extractFromUrlPath(decoded) else null
 
         return (fromKey ?: fromPath ?: decoded)
@@ -65,6 +70,6 @@ object DeviceIdParser {
         flexibleDeviceIdPattern.matches(value) && value.any(Char::isDigit)
 
     private fun decode(value: String): String = runCatching {
-        URLDecoder.decode(value, StandardCharsets.UTF_8.name())
+        URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
     }.getOrDefault(value)
 }

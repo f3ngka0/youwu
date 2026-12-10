@@ -17,21 +17,31 @@ object Crypto {
     private const val KEY_ALIAS = "timetable_master_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     private fun secretKey(): SecretKey {
-        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        generator.init(
-            KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        )
-        return generator.generateKey()
+        cachedKey?.let { return it }
+        return synchronized(this) {
+            cachedKey?.let { return@synchronized it }
+            val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            val key = (ks.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: run {
+                val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                generator.init(
+                    KeyGenParameterSpec.Builder(
+                        KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    )
+                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                )
+                generator.generateKey()
+            }
+            cachedKey = key
+            key
+        }
     }
 
     fun encrypt(plain: String): String {
@@ -43,7 +53,9 @@ object Crypto {
     }
 
     fun decrypt(encoded: String): String {
+        require(encoded.isNotBlank()) { "empty ciphertext" }
         val data = Base64.decode(encoded, Base64.NO_WRAP)
+        require(data.size > 12) { "ciphertext too short" }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, data, 0, 12))
         return String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)

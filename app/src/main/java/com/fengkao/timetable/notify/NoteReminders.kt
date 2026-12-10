@@ -34,17 +34,37 @@ object NoteReminders {
     private const val RC_ALARM = 7301
     private const val NOTIFY_ID = 7302
     private const val RC_NOTIFY = 7303
+    private const val PREFS_NAME = "note_reminders_state"
+    private const val KEY_NOTIFIED = "notified_keys"
 
-    /** 取消旧闹钟，按「未完成 + 未到点」的最近一条重排。 */
+    private fun reminderKey(note: CourseNote): String = "${note.id}@${note.remindAt ?: 0L}"
+
+    private fun notifiedKeys(context: Context): Set<String> =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_NOTIFIED, emptySet()).orEmpty().toSet()
+
+    internal fun markNotified(context: Context, notes: List<CourseNote>, allNotes: List<CourseNote>) {
+        if (notes.isEmpty()) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val valid = allNotes.mapTo(mutableSetOf(), ::reminderKey)
+        val merged = notifiedKeys(context).toMutableSet().apply {
+            retainAll(valid)
+            addAll(notes.map(::reminderKey))
+        }
+        prefs.edit().putStringSet(KEY_NOTIFIED, merged).apply()
+    }
+
+    /** 取消旧闹钟，按「未完成 + 未提醒过 + 未到点」的最近一条重排。 */
     fun reschedule(context: Context, notes: List<CourseNote>? = null) {
         val app = context.applicationContext
         val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val pi = alarmIntent(app)
         am.cancel(pi)
         val list = notes ?: CourseNoteStore(app).all()
+        val already = notifiedKeys(app)
         val now = System.currentTimeMillis()
         val next = list
-            .filter { !it.done && it.remindAt != null && it.remindAt > now }
+            .filter { !it.done && it.remindAt != null && it.remindAt > now && reminderKey(it) !in already }
             .minByOrNull { it.remindAt ?: Long.MAX_VALUE } ?: return
         val target = next.remindAt ?: return
         runCatching {
@@ -57,14 +77,7 @@ object NoteReminders {
         }
     }
 
-    fun cancel(context: Context) {
-        val app = context.applicationContext
-        val am = app.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        am.cancel(alarmIntent(app))
-    }
-
     fun ensureChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             CHANNEL_ID,
@@ -154,9 +167,17 @@ class NoteReminderReceiver : BroadcastReceiver() {
             return
         }
         val now = System.currentTimeMillis()
-        // 给 60 秒余量：手机可能延迟唤醒，稍有偏差的也不能漏掉。
-        val due = notes.filter { !it.done && it.remindAt != null && (it.remindAt ?: 0L) <= now + 60_000L }
-        if (due.isNotEmpty()) NoteReminders.notifyDue(app, due)
+        val already = app.getSharedPreferences("note_reminders_state", Context.MODE_PRIVATE)
+            .getStringSet("notified_keys", emptySet()).orEmpty()
+        // 给 60 秒余量，且过滤已通知过的记录：既不漏响，也不重复骚扰或早到双响
+        val due = notes.filter {
+            !it.done && it.remindAt != null && (it.remindAt ?: 0L) <= now + 60_000L &&
+                "${it.id}@${it.remindAt}" !in already
+        }
+        if (due.isNotEmpty()) {
+            NoteReminders.markNotified(app, due, notes)
+            NoteReminders.notifyDue(app, due)
+        }
         NoteReminders.reschedule(app, notes)
     }
 }

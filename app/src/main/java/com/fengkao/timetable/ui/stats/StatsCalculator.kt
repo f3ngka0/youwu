@@ -78,16 +78,21 @@ object StatsCalculator {
         val breakMinutes: Int,
     )
 
-    private fun lessons(c: CourseBlock) = c.endPeriod - c.startPeriod + 1
+    private fun lessons(c: CourseBlock) = (c.endPeriod - c.startPeriod + 1).coerceAtLeast(1)
 
+    /** 超出作息表（如第 13/14 节晚课）按末节顺延推算，避免回退 00:00 被误统计成早八/上午课 */
     private fun periodStartMin(pts: List<PeriodTime>, period: Int): Int {
-        val p = pts.getOrNull(period - 1) ?: return 0
-        return p.startHour * 60 + p.startMinute
+        if (period <= 0) return 0
+        pts.getOrNull(period - 1)?.let { return it.startHour * 60 + it.startMinute }
+        val last = pts.lastOrNull() ?: return 8 * 60 + (period - 1) * 50
+        val extra = period - pts.size
+        return (last.endHour * 60 + last.endMinute + extra * 50 - 45).coerceAtMost(23 * 60 + 50)
     }
 
     private fun periodEndMin(pts: List<PeriodTime>, period: Int): Int {
-        val p = pts.getOrNull(period - 1) ?: return 0
-        return p.endHour * 60 + p.endMinute
+        if (period <= 0) return 0
+        pts.getOrNull(period - 1)?.let { return it.endHour * 60 + it.endMinute }
+        return (periodStartMin(pts, period) + 40).coerceAtMost(23 * 60 + 59)
     }
 
     private fun slotOf(pts: List<PeriodTime>, c: CourseBlock): Int {
@@ -170,42 +175,48 @@ object StatsCalculator {
             if (len > maxConsec) maxConsec = len
         }
 
-        // 尴尬空档：同一天相邻两课间隔恰好 1 节
+        // 尴尬空档 + 每日节数 + 周课间累计（单次按天分组，避免三次重复遍历/排序）
         var gapCount = 0
         var gapMinutes = 0
-        weekCourses.groupBy { it.dayOfWeek }.forEach { (_, list) ->
-            val sorted = list.sortedBy { it.startPeriod }
-            for (i in 0 until sorted.size - 1) {
-                val gap = sorted[i + 1].startPeriod - sorted[i].endPeriod - 1
-                if (gap == 1) {
-                    gapCount++
-                    gapMinutes += periodEndMin(pts, sorted[i].endPeriod + 1) -
-                        periodStartMin(pts, sorted[i].endPeriod + 1)
-                }
+        var breakMin = 0
+        val dailyArr = IntArray(7)
+        val byDay = Array<MutableList<CourseBlock>>(7) { mutableListOf() }
+        for (c in weekCourses) {
+            val dIdx = c.dayOfWeek - 1
+            if (dIdx in 0..6) {
+                byDay[dIdx].add(c)
+                dailyArr[dIdx] += lessons(c)
             }
         }
-
-        // 每日节数
-        val daily = List(7) { d -> weekCourses.filter { it.dayOfWeek == d + 1 }.sumOf { lessons(it) } }
+        for (dIdx in 0..6) {
+            val list = byDay[dIdx]
+            if (list.size < 2) continue
+            list.sortBy { it.startPeriod }
+            for (i in 0 until list.size - 1) {
+                val cur = list[i]
+                val next = list[i + 1]
+                val gap = next.startPeriod - cur.endPeriod - 1
+                if (gap == 1) {
+                    gapCount++
+                    gapMinutes += periodEndMin(pts, cur.endPeriod + 1) -
+                        periodStartMin(pts, cur.endPeriod + 1)
+                }
+                val m = periodStartMin(pts, next.startPeriod) - periodEndMin(pts, cur.endPeriod)
+                if (m > 0) breakMin += m
+            }
+        }
+        val daily = dailyArr.toList()
         val deathDay = daily.indices.filter { daily[it] > 0 }.maxByOrNull { daily[it] }
         val happyDay = if (daily.any { it > 0 }) daily.indices.filter { daily[it] > 0 }.minByOrNull { daily[it] } else null
 
-        // 单双周课时
-        fun lessonsInWeek(w: Int): Int = courses.filter { w in it.weeks }.sumOf { lessons(it) }
+        // 单双周课时（O(N × weeks) 单次扫描，不再每周末过滤全表）
         var odd = 0; var even = 0
-        for (w in 1..termWeeks) {
-            val n = lessonsInWeek(w)
-            if (w % 2 == 1) odd += n else even += n
-        }
-
-        // 周课间累计（相邻课间实际钟点间隔 > 0 分钟）
-        var breakMin = 0
-        weekCourses.groupBy { it.dayOfWeek }.forEach { (_, list) ->
-            val sorted = list.sortedBy { it.startPeriod }
-            for (i in 0 until sorted.size - 1) {
-                val m = periodStartMin(pts, sorted[i + 1].startPeriod) -
-                    periodEndMin(pts, sorted[i].endPeriod)
-                if (m > 0) breakMin += m
+        for (c in courses) {
+            val l = lessons(c)
+            for (w in c.weeks) {
+                if (w in 1..termWeeks) {
+                    if (w and 1 == 1) odd += l else even += l
+                }
             }
         }
 
@@ -250,16 +261,27 @@ object StatsCalculator {
         val remainBeforeExam: Int,
     )
 
-    /** 学期总课时天然包含单双周（逐周累加），已上按 currentWeek 截断 */
+    /** 学期总课时天然包含单双周（单次扫描累加到 IntArray），已上按 currentWeek 截断 */
     fun semesterProgress(
         courses: List<CourseBlock>,
         currentWeek: Int,
         termWeeks: Int,
     ): SemesterProgress {
-        val weekly = (1..termWeeks).map { w -> courses.filter { w in it.weeks }.sumOf { lessons(it) } }
-        val total = weekly.sum()
-        val cw = currentWeek.coerceIn(1, termWeeks)
-        val done = weekly.take(cw).sum()
+        val safeWeeks = termWeeks.coerceAtLeast(1)
+        val weekly = IntArray(safeWeeks)
+        for (c in courses) {
+            val l = lessons(c)
+            for (w in c.weeks) {
+                if (w in 1..safeWeeks) weekly[w - 1] += l
+            }
+        }
+        var total = 0
+        var done = 0
+        val cw = currentWeek.coerceIn(1, safeWeeks)
+        for (i in 0 until safeWeeks) {
+            total += weekly[i]
+            if (i < cw) done += weekly[i]
+        }
         val remain = (total - done).coerceAtLeast(0)
         val percent = if (total == 0) 0 else (done * 100 + total / 2) / total
         return SemesterProgress(
@@ -268,8 +290,8 @@ object StatsCalculator {
             remainLessons = remain,
             percent = percent.coerceIn(0, 100),
             daysEquivalent = kotlin.math.floor(done.toFloat() / 8f + 0.5f).toInt(),
-            weeksToExam = (termWeeks - cw).coerceAtLeast(0),
-            remainBeforeExam = weekly.drop(cw).sum(),
+            weeksToExam = (safeWeeks - cw).coerceAtLeast(0),
+            remainBeforeExam = remain,
         )
     }
 

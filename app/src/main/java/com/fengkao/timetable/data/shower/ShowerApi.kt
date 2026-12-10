@@ -64,7 +64,7 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
                 if ((allowUsing && json.optInt("errorCode") == 307) || json.optInt("errorCode") in acceptedCodes) return@use json
                 val message = json.optString("errorMessage").takeUnless { it.isBlank() || it == "null" }
                     ?: json.optString("msg", "操作失败").takeUnless { it == "null" } ?: "操作失败"
-                if (auth != null && (message.contains("登录") || message.contains("token", true) || message.contains("认证") || message.contains("过期"))) throw ShowerSessionExpired()
+                if (auth != null && isSessionExpiredMessage(message)) throw ShowerSessionExpired()
                 throw IOException(message)
             }
             json
@@ -141,18 +141,28 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         call("/order/upload/bluetooth/fail", mapOf("consumeDate" to consumeDate, "signature" to signature), true, auth)
     }
     companion object {
+        internal fun isSessionExpiredMessage(message: String): Boolean {
+            if (message.contains("token", ignoreCase = true)) return true
+            if (message.contains("未登录") || message.contains("请登录") || message.contains("重新登录") ||
+                message.contains("登录失效") || message.contains("登录已失效") || message.contains("登录过期") ||
+                message.contains("登录已过期") || message.contains("会话过期") || message.contains("身份认证")
+            ) return true
+            return false
+        }
+        private val PHONE_REGEX = Regex("1\\d{10}")
+        private val MAC_REGEX = Regex("[0-9A-F]{12}")
         private fun money(value: String?): String? = runCatching {
             value?.takeIf { it.isNotBlank() && it != "null" }?.let { BigDecimal(it).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() }
         }.getOrNull()
         private fun md5(value: String) = MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
         fun passwordHash(password: String) = md5(password).takeLast(10).uppercase()
         fun smsSecret(phone: String): String {
-            require(phone.matches(Regex("1\\d{10}"))) { "请输入正确的手机号" }
+            require(PHONE_REGEX.matches(phone)) { "请输入正确的手机号" }
             return md5(phone.take(3) + phone.takeLast(4) + "klcx")
         }
         fun deviceCode(raw: String): String? {
             val code = raw.trim().substringAfterLast(',').replace(":", "").uppercase()
-            return code.takeIf { it.matches(Regex("[0-9A-F]{12}")) }
+            return code.takeIf { MAC_REGEX.matches(it) }
         }
     }
 }

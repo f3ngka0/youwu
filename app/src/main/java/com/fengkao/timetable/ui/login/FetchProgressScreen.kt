@@ -16,9 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.ErrorOutline
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,7 +40,6 @@ import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
-import com.fengkao.timetable.ui.theme.SageBg
 
 /**
  * 登录后的首次课表获取进度页：进度条 + 实时日志，获取完成才进入主界面。
@@ -61,19 +58,18 @@ fun FetchProgressScreen(
         if (logs.isNotEmpty()) logScroll.animateScrollTo(logScroll.maxValue)
     }
 
+    com.fengkao.timetable.ui.theme.NativeAtmosphereBackdrop(com.fengkao.timetable.ui.theme.AtmosphereVariant.Calm) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(SageBg)
-            .statusBarsPadding(),
+            .statusBarsPadding()
+            .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
+        com.fengkao.timetable.ui.theme.NativeGlassPanel(corner = 26.dp) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 26.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(CardWhite)
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -82,13 +78,13 @@ fun FetchProgressScreen(
                     Modifier
                         .size(56.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFDECEC)),
+                        .background(com.fengkao.timetable.ui.theme.SignalError.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Outlined.ErrorOutline,
+                        AppIcons.Outlined.ErrorOutline,
                         contentDescription = null,
-                        tint = Color(0xFFD64545),
+                        tint = com.fengkao.timetable.ui.theme.SignalError,
                         modifier = Modifier.size(30.dp),
                     )
                 }
@@ -104,7 +100,7 @@ fun FetchProgressScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        Icons.Outlined.CloudDownload,
+                        AppIcons.Outlined.CloudDownload,
                         contentDescription = null,
                         tint = BrandGreen,
                         modifier = Modifier.size(28.dp),
@@ -118,16 +114,16 @@ fun FetchProgressScreen(
             Spacer(Modifier.height(18.dp))
             if (!failed) {
                 LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
                     color = BrandGreen,
-                    trackColor = Color(0xFFE8ECDF),
+                    trackColor = com.fengkao.timetable.ui.theme.WellBg,
                 )
             } else {
                 LinearProgressIndicator(
                     progress = { 1f },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFFD64545),
-                    trackColor = Color(0xFFE8ECDF),
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape),
+                    color = com.fengkao.timetable.ui.theme.SignalError,
+                    trackColor = com.fengkao.timetable.ui.theme.WellBg,
                 )
             }
 
@@ -137,7 +133,7 @@ fun FetchProgressScreen(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF6F8F1))
+                    .background(com.fengkao.timetable.ui.theme.WellBg)
                     .verticalScroll(logScroll)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .height(132.dp),
@@ -168,13 +164,15 @@ fun FetchProgressScreen(
                         Text("跳过进入", color = InkMid)
                     }
                     Spacer(Modifier.size(12.dp))
-                    Button(
-                        onClick = onRetry,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandGreen),
-                    ) {
-                        Text("重试")
+                    Box(Modifier.weight(1f)) {
+                        com.fengkao.timetable.ui.theme.NativeGlowButton(
+                            label = "重试",
+                            brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(BrandGreen, com.fengkao.timetable.ui.theme.AccentGlow)
+                            ),
+                            contentColor = Color.White,
+                            onClick = onRetry,
+                        )
                     }
                 }
             } else {
@@ -186,5 +184,7 @@ fun FetchProgressScreen(
                 )
             }
         }
+        }
+    }
     }
 }

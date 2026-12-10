@@ -18,10 +18,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -40,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,39 +54,39 @@ import com.fengkao.timetable.ui.theme.CardWhite
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.SkyAccent
+import com.fengkao.timetable.ui.theme.SkyBottomInk
+import com.fengkao.timetable.ui.theme.SkyInkPrimary
+import com.fengkao.timetable.ui.theme.SkyInkSecondary
 
 @Composable
 fun LoginScreen(viewModel: MainViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(com.fengkao.timetable.ui.theme.SageBg)
-    ) {
+    com.fengkao.timetable.ui.theme.NativeAtmosphereBackdrop(com.fengkao.timetable.ui.theme.AtmosphereVariant.Hero) {
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 26.dp)
+                .padding(horizontal = 24.dp)
         ) {
             Spacer(Modifier.height(64.dp))
 
-            // 品牌区
+            // 品牌区（随当前主题顶部天幕深浅自动适配字体极性）
             Box(
-                Modifier.size(64.dp).clip(CircleShape).background(BrandGreenSoft),
+                Modifier.size(64.dp).clip(CircleShape).background(SkyAccent.copy(alpha = 0.20f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    Icons.Outlined.CalendarMonth,
+                    AppIcons.Outlined.CalendarMonth,
                     contentDescription = null,
-                    tint = BrandGreen,
+                    tint = SkyAccent,
                     modifier = Modifier.size(30.dp),
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Text("有梧", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = InkDark)
-            Text("登录教务系统，自动同步你的课表", fontSize = 13.sp, color = InkMid)
+            Text("有梧", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = SkyInkPrimary)
+            Text("登录教务系统，自动同步你的课表", fontSize = 13.sp, color = SkyInkSecondary)
             Spacer(Modifier.height(26.dp))
 
             TeachingLoginForm(viewModel)
@@ -98,13 +96,13 @@ fun LoginScreen(viewModel: MainViewModel) {
                 "账号密码仅保存在本机（系统级加密存储），\n课表数据直连学校教务系统获取",
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
-                color = InkGray,
+                color = SkyBottomInk,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
             TextButton(onClick = { viewModel.reopenWelcome() }, enabled = !state.loginBusy,
                 modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Text("欢迎与初次设置", fontSize = 12.sp, color = InkMid)
+                Text("欢迎与初次设置", fontSize = 12.sp, color = SkyBottomInk, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -121,11 +119,10 @@ internal fun TeachingLoginForm(viewModel: MainViewModel, submitLabel: String = "
     var advanced by rememberSaveable { mutableStateOf(false) }
     var baseUrl by rememberSaveable { mutableStateOf(state.settings.baseUrl) }
 
+    com.fengkao.timetable.ui.theme.NativeGlassPanel(corner = 26.dp) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .background(CardWhite)
             .padding(20.dp)
     ) {
         FieldLabel("学号")
@@ -151,7 +148,7 @@ internal fun TeachingLoginForm(viewModel: MainViewModel, submitLabel: String = "
             visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 Icon(
-                    if (showPassword) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                    if (showPassword) AppIcons.Outlined.VisibilityOff else AppIcons.Outlined.Visibility,
                     contentDescription = "显示/隐藏密码",
                     tint = InkGray,
                     modifier = Modifier
@@ -199,25 +196,16 @@ internal fun TeachingLoginForm(viewModel: MainViewModel, submitLabel: String = "
 
         Spacer(Modifier.height(14.dp))
 
-        Button(
+        com.fengkao.timetable.ui.theme.NativeGlowButton(
+            label = submitLabel,
+            enabled = !state.loginBusy,
+            busy = state.loginBusy,
+            brush = Brush.horizontalGradient(listOf(BrandGreen, com.fengkao.timetable.ui.theme.AccentGlow)),
+            contentColor = Color.White,
             onClick = {
                 viewModel.login(account.trim(), password, baseUrl.trim(), remember)
             },
-            enabled = !state.loginBusy,
-            shape = RoundedCornerShape(24.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = BrandGreen, contentColor = Color.White),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) {
-            if (state.loginBusy) {
-                CircularProgressIndicator(
-                    color = Color.White,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.size(20.dp),
-                )
-            } else {
-                Text(submitLabel, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-            }
-        }
+        )
 
         state.loginError?.let { message ->
             Spacer(Modifier.height(10.dp))
@@ -230,6 +218,7 @@ internal fun TeachingLoginForm(viewModel: MainViewModel, submitLabel: String = "
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
     }
 }
 

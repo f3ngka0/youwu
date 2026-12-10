@@ -13,9 +13,9 @@ FILES = (
     'build.gradle.kts', 'settings.gradle.kts', 'gradle.properties', 'gradlew', 'gradlew.bat',
     'water.properties.example', 'keystore.properties.example', 'app/build.gradle.kts',
     'app/proguard-rules.pro', 'docs/RELEASE_NOTES.md', 'docs/SCREENSHOTS.md',
-    'scripts/patch_pip_install.py', 'scripts/prepare_public_release.py',
+    'scripts/prepare_public_release.py',
 )
-DIRECTORIES = ('gradle', 'app/src/main', 'app/src/demo', 'app/src/test', 'vendor', 'docs/screenshots')
+DIRECTORIES = ('gradle', 'app/src/main', 'app/src/demo', 'app/src/test', 'docs/screenshots')
 
 def prepare(target):
     if target.exists():

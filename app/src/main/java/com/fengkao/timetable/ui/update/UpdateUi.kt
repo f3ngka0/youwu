@@ -104,12 +104,11 @@ fun UpdateRow(
     onCheck: () -> Unit,
 ) {
     val context = LocalContext.current
+    com.fengkao.timetable.ui.theme.NativeGlassPanel(corner = 26.dp) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .background(CardWhite)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 18.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -124,7 +123,7 @@ fun UpdateRow(
                 fontWeight = FontWeight.Medium,
             )
             val sub = when {
-                latest != null -> "当前 ${BuildConfig.VERSION_NAME} · 点击查看更新内容"
+                latest != null -> "当前 ${BuildConfig.VERSION_NAME}，点击查看更新内容"
                 checking -> "正在连接 GitHub"
                 hint != null -> hint
                 else -> "当前版本 ${BuildConfig.VERSION_NAME}"
@@ -149,6 +148,7 @@ fun UpdateRow(
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
+    }
     }
 }
 

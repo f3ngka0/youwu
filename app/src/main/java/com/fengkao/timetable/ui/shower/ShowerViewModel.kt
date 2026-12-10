@@ -44,18 +44,86 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
     private val scanner = ShowerScanner(application)
     private val ble = ShowerBleController(application, api)
     private var scanJob: Job? = null
-    private var auth = store.activeAuth()
-    private val savedBle = store.bleSession()
-    private val savedDevices = store.devices().let { devices ->
-        if (savedBle != null && devices.none { it.sn == savedBle.sn })
-            devices + ShowerDevice(savedBle.sn, "当前用水设备", savedBle.mac, bluetoothOnly = true)
-        else devices
-    }
-    private val _state = MutableStateFlow(ShowerUiState(loggedIn = auth != null, phone = store.activePhone(),
-        accounts = store.accounts().map { it.phone }, selectedAccountPhone = store.activePhone(), accountNotes = store.accountNotes(),
-        devices = savedDevices, selected = savedBle?.sn ?: store.selected(), unknown = store.pending(),
-        active = savedBle != null && !store.pending(), owner = savedBle != null, order = savedBle?.orderNo.orEmpty()))
+    private var autoResetJob: Job? = null
+    private var auth: ShowerAuth? = null
+    private var hasStoreAuth = false
+    private val _state = MutableStateFlow(ShowerUiState())
     val state = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val a = store.activeAuth()
+            val savedBle = store.bleSession()
+            val pending = store.pending()
+            val savedDevices = store.devices().let { devices ->
+                if (savedBle != null && devices.none { it.sn == savedBle.sn })
+                    devices + ShowerDevice(savedBle.sn, "当前用水设备", savedBle.mac, bluetoothOnly = true)
+                else devices
+            }
+            val phone = store.activePhone()
+            val accounts = store.accounts().map { it.phone }
+            val notes = store.accountNotes()
+            val selected = savedBle?.sn ?: store.selected()
+            auth = a
+            hasStoreAuth = a != null
+            _state.update {
+                if (it.busy) it else it.copy(
+                    loggedIn = a != null,
+                    phone = it.phone.ifBlank { phone },
+                    accounts = accounts,
+                    selectedAccountPhone = phone,
+                    accountNotes = notes,
+                    devices = savedDevices,
+                    selected = selected,
+                    unknown = pending,
+                    active = savedBle != null && !pending,
+                    owner = savedBle != null,
+                    order = savedBle?.orderNo.orEmpty(),
+                )
+            }
+            scheduleUiAutoReset(savedBle)
+        }
+    }
+
+    /** 开水 30 分钟后仅将界面与桌面组件刷新回未开水状态，不发蓝牙关水指令。 */
+    private fun scheduleUiAutoReset(session: BleSession?) {
+        autoResetJob?.cancel()
+        autoResetJob = null
+        val initialRemaining = session?.remainingUiResetMs() ?: return
+        autoResetJob = viewModelScope.launch {
+            var remaining = initialRemaining
+            while (true) {
+                if (remaining > 0L) delay(remaining)
+                // 避免与正在执行的蓝牙关水/查状态并发冲突
+                if (_state.value.busy || !com.fengkao.timetable.widget.ServiceOperationGate.shower.tryLock()) {
+                    delay(1_000L)
+                    continue
+                }
+                val cleared = try {
+                    val didClear = io { store.clearExpiredBleSession() }
+                    if (!didClear) {
+                        val nextRem = io { store.bleSession()?.remainingUiResetMs() }
+                        if (nextRem != null && nextRem > 0L) {
+                            remaining = nextRem
+                            null
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    }
+                } finally {
+                    com.fengkao.timetable.widget.ServiceOperationGate.shower.unlock()
+                }
+                if (cleared == null) continue
+                if (cleared || (_state.value.active && _state.value.owner && io { store.bleSession() == null })) {
+                    _state.update { it.copy(active = false, owner = false, order = "", unknown = false) }
+                    com.fengkao.timetable.widget.ServiceWidgetUpdater.updateAll(getApplication())
+                }
+                break
+            }
+        }
+    }
     fun logout() {
         if (_state.value.busy) return
         val s = _state.value
@@ -75,6 +143,7 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
             }
             io { store.expire() }; auth = null
             stopScan()
+            scheduleUiAutoReset(null)
             ble.disconnect()
             _state.update { it.copy(loggedIn = false, phone = store.phone(), secret = "", accounts = emptyList(), accountNotes = emptyMap(), accountBalances = emptyMap(), accountBalanceErrors = emptyMap(), selectedAccountPhone = "", secondLogin = SecondaryShowerLogin(), balance = null, balanceError = null, message = "已退出洗澡账户") }
         }
@@ -85,17 +154,22 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
     fun message(text: String) { _state.update { it.copy(message = text, error = true) } }
     private fun action(block: suspend () -> Unit) {
         if (_state.value.busy) return
-        if (!com.fengkao.timetable.widget.ServiceOperationGate.shower.tryLock()) return message("洗澡操作正在进行，请稍后再试")
-        _state.update { it.copy(busy = true, message = null, error = false) }
         viewModelScope.launch {
+            if (!com.fengkao.timetable.widget.ServiceOperationGate.shower.tryLock()) {
+                message("洗澡操作正在进行，请稍后再试")
+                return@launch
+            }
+            _state.update { it.copy(busy = true, message = null, error = false) }
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 if (e is ShowerSessionExpired) {
                     stopScan()
-                    store.expireAccount(auth?.phone ?: store.activePhone()); auth = null
-                    _state.update { it.copy(loggedIn = false, phone = store.activePhone(), secret = "", balance = null,
-                        accounts = store.accounts().map { it.phone }, selectedAccountPhone = store.activePhone()) }
+                    io { store.expireAccount(auth?.phone ?: store.activePhone()) }; auth = null
+                    val nextPhone = io { store.activePhone() }
+                    val nextAccounts = io { store.accounts().map { it.phone } }
+                    _state.update { it.copy(loggedIn = false, phone = nextPhone, secret = "", balance = null,
+                        accounts = nextAccounts, selectedAccountPhone = nextPhone) }
                 }
                 message(when (e) {
                     is java.net.UnknownHostException -> "无法连接洗澡服务，请检查网络"
@@ -138,6 +212,7 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
                 val account = io { api.login(s.phone, s.secret, s.smsMode) }
                 io { store.login(account) }
                 auth = account
+                hasStoreAuth = true
                 _state.update { it.copy(loggedIn = true, devices = store.devices(), selected = store.selected(),
                     accounts = store.accounts().map { account -> account.phone }, selectedAccountPhone = account.phone,
                     accountNotes = store.accountNotes(), accountBalances = emptyMap(), accountBalanceErrors = emptyMap(),
@@ -262,11 +337,19 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
     }
     fun enter() {
         // Widgets may have changed a session while the main screen was paused.
+        val storeAuth = store.activeAuth()
+        if (storeAuth != null) hasStoreAuth = true
+        // 若外部演示模式注入了已登录态且 store 本身从未登录，避免切页时清空演示数据。
+        if (storeAuth == null && !hasStoreAuth && _state.value.loggedIn) return
         if (!_state.value.busy) {
-            auth = store.activeAuth()
+            auth = storeAuth
+            val session = store.bleSession()
+            val pending = store.pending()
             _state.update { it.copy(loggedIn = auth != null, accounts = store.accounts().map { a -> a.phone },
                 selectedAccountPhone = store.activePhone(), phone = store.activePhone(), accountNotes = store.accountNotes(),
-                unknown = store.pending(), selected = store.bleSession()?.sn ?: store.selected()) }
+                unknown = pending, selected = session?.sn ?: store.selected(),
+                active = session != null && !pending, owner = session != null, order = session?.orderNo.orEmpty()) }
+            scheduleUiAutoReset(session)
         }
         if (auth != null) refresh()
     }
@@ -310,10 +393,12 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
             when (val inspection = ble.inspect(session, account)) {
                 BleInspection.Running -> {
                     io { store.pending(false) }
+                    scheduleUiAutoReset(session)
                     _state.update { it.copy(active = true, owner = true, order = session.orderNo, unknown = false) }
                 }
                 BleInspection.Settled -> {
                     ble.disconnect()
+                    scheduleUiAutoReset(null)
                     io { store.bleSession(null); store.pending(false) }
                     _state.update { it.copy(active = false, owner = false, order = "", unknown = false) }
                 }
@@ -337,7 +422,9 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
     fun bind(raw: String) {
         val code = ShowerApi.deviceCode(raw) ?: return message("未识别到设备，请扫描趣智校园热水器二维码")
         val account = auth ?: return
-        if (_state.value.active || _state.value.unknown) return message("请先结束当前用水或刷新确认状态")
+        if (_state.value.active || _state.value.unknown || store.bleSession() != null || store.pending()) {
+            return message("请先结束当前用水或刷新确认状态")
+        }
         action {
             stopScan()
             val device = io { api.device(account, code) }
@@ -348,7 +435,9 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
     fun select(sn: String) {
-        if (_state.value.active || _state.value.unknown) return message("请先结束当前用水或刷新确认状态")
+        if (_state.value.active || _state.value.unknown || store.bleSession() != null || store.pending()) {
+            return message("请先结束当前用水或刷新确认状态")
+        }
         if (_state.value.devices.none { it.sn == sn }) return
         action {
             io { store.saveDevices(_state.value.devices, sn) }
@@ -393,19 +482,26 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
         val s = _state.value
         val device = s.device ?: return
         val account = auth ?: return
-        if (s.active || s.unknown) return
+        if ((s.active && s.owner) || s.unknown) return
         if (!blePermitted()) return message("请允许蓝牙连接权限后开水")
         io { store.pending(true, account.phone) }
         _state.update { it.copy(unknown = true, confirming = true) }
         when (val result = ble.open(device, account, store.bleSession()) { prepared -> store.bleSession(prepared) }) {
             is BleOpenResult.Opened, is BleOpenResult.Resumed -> {
                 val session = if (result is BleOpenResult.Opened) result.session else (result as BleOpenResult.Resumed).session
+                val msg = if (result is BleOpenResult.Opened && result.settledPrevious) {
+                    "已自动结算上一笔并开水成功"
+                } else {
+                    "蓝牙开水成功"
+                }
                 io { store.bleSession(session); store.pending(false) }
+                scheduleUiAutoReset(session)
                 _state.update { it.copy(active = true, owner = true, order = session.orderNo,
-                    unknown = false, confirming = false, message = "蓝牙开水成功，结束后请在设备旁关水") }
+                    unknown = false, confirming = false, message = msg) }
             }
             is BleOpenResult.Recovered -> {
                 ble.disconnect()
+                scheduleUiAutoReset(null)
                 io { store.bleSession(null); store.pending(false) }
                 _state.update { it.copy(active = false, owner = false, unknown = false, confirming = false, message = result.message) }
             }
@@ -417,6 +513,7 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
             }
             is BleOpenResult.Unconfirmed -> {
                 val session = store.bleSession()
+                if (session != null) scheduleUiAutoReset(session)
                 val running = session != null && awaitShowerOpening { ble.confirmRunning(session, account) }
                 if (!running) throw IOException(result.message)
                 io { store.pending(false) }
@@ -438,6 +535,7 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
             when (val result = ble.close(session, account)) {
                 BleInspection.Settled -> {
                     ble.disconnect()
+                    scheduleUiAutoReset(null)
                     io { store.bleSession(null); store.pending(false) }
                     _state.update { it.copy(active = false, owner = false, order = "", unknown = false, confirming = false,
                         message = "已关水并完成结算") }
@@ -471,5 +569,5 @@ class ShowerViewModel(application: Application) : AndroidViewModel(application) 
         _state.update { it.copy(message = "已结束用水") }
         refreshAll()
     }
-    override fun onCleared() { ble.disconnect(); super.onCleared() }
+    override fun onCleared() { autoResetJob?.cancel(); ble.disconnect(); super.onCleared() }
 }

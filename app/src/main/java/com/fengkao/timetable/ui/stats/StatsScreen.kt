@@ -3,7 +3,9 @@ package com.fengkao.timetable.ui.stats
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.background
@@ -18,18 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AccountBalanceWallet
-import androidx.compose.material.icons.outlined.DirectionsWalk
-import androidx.compose.material.icons.outlined.Eco
-import androidx.compose.material.icons.outlined.Equalizer
-import androidx.compose.material.icons.outlined.EventSeat
-import androidx.compose.material.icons.outlined.HourglassEmpty
-import androidx.compose.material.icons.outlined.LocalFireDepartment
-import androidx.compose.material.icons.outlined.MenuBook
-import androidx.compose.material.icons.outlined.NightsStay
-import androidx.compose.material.icons.outlined.TrendingUp
-import androidx.compose.material.icons.outlined.WbTwilight
+import com.fengkao.timetable.ui.theme.AppIcons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -68,32 +59,35 @@ import androidx.compose.ui.text.TextStyle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.fengkao.timetable.ui.MainViewModel
 import com.fengkao.timetable.ui.theme.InkDark
+import com.fengkao.timetable.ui.theme.InkMid
 import com.fengkao.timetable.ui.theme.IsDark
+import com.fengkao.timetable.ui.theme.NativeGlassFill
+import com.fengkao.timetable.data.local.AppSettings
 import com.fengkao.timetable.data.model.BusyBlock
 import com.fengkao.timetable.data.model.CourseMeta
 import com.fengkao.timetable.data.model.CourseType
 
 // ============================================================ 设计 Token（发现页 · 统计模块，深浅双套）
 
-// 中性
-private val PAGE_CARD: Color get() = if (IsDark) Color(0xFF1C1C20) else Color(0xFFFFFFFF)
-private val TEXT_MAIN: Color get() = if (IsDark) Color(0xFFE8E9EE) else Color(0xFF1F2430)
-private val TEXT_SUB: Color get() = if (IsDark) Color(0xFFA9B0BC) else Color(0xFF5B6472)
-private val TEXT_WEAK: Color get() = if (IsDark) Color(0xFF828A9A) else Color(0xFF9AA3B2)
-private val TRACK: Color get() = if (IsDark) Color(0xFF2A2D36) else Color(0xFFEDF0F5)
-private val ZERO_GRAY: Color get() = if (IsDark) Color(0xFF3A3E4A) else Color(0xFFD7DCE5)
-private val LEGEND_OFF: Color get() = if (IsDark) Color(0xFF5A6170) else Color(0xFFC2C9D6)
+// 中性（对齐 Kyoto dusk 75% 暖象牙磨砂卡片与夜蓝卡片）
+private val PAGE_CARD: Color get() = NativeGlassFill
+private val TEXT_MAIN: Color get() = InkDark
+private val TEXT_SUB: Color get() = InkMid
+private val TEXT_WEAK: Color get() = if (IsDark) Color(0xFF7B8FA8) else Color(0xFF6B778A)
+private val TRACK: Color get() = if (IsDark) Color(0xFF1D2F52) else Color(0xFFEAE3D7)
+private val ZERO_GRAY: Color get() = if (IsDark) Color(0xFF2B4168) else Color(0xFFD9D1C3)
+private val LEGEND_OFF: Color get() = if (IsDark) Color(0xFF566B8C) else Color(0xFFBDB4A5)
 
 /** 次级浅底（建议条 / 面板内小卡） */
-private val SURFACE_ALT: Color get() = if (IsDark) Color(0xFF23252B) else Color(0xFFF6F7F9)
+private val SURFACE_ALT: Color get() = if (IsDark) Color(0xFF162544) else Color(0xFFF3EEE4)
 
 /** 选择器未选中底 */
-private val SELECTOR_IDLE: Color get() = if (IsDark) Color(0xFF2A2D36) else Color(0xFFF2F4F8)
+private val SELECTOR_IDLE: Color get() = if (IsDark) Color(0xFF1D2F52) else Color(0xFFEFE9DF)
 
-// 品牌主色：靛蓝
-private val INDIGO = Color(0xFF4E6EF2)
-private val INDIGO_SOFT: Color get() = if (IsDark) Color(0xFF232A45) else Color(0xFFECEEFE)
-private val INDIGO_DEEP: Color get() = if (IsDark) Color(0xFFA8BDF8) else Color(0xFF3A54D4)
+// 品牌主色：Kyoto Persimmon 柿红橙 + 暮光钴蓝平衡
+private val INDIGO = Color(0xFFD85E19)
+private val INDIGO_SOFT: Color get() = if (IsDark) Color(0xFF283A5E) else Color(0xFFFAE8D8)
+private val INDIGO_DEEP: Color get() = if (IsDark) Color(0xFFEBAE7E) else Color(0xFFB7490F)
 
 // 语义色（主色双模式通用；浅底/深字随主题切换）
 private val GREEN = Color(0xFF2EBE86)
@@ -177,116 +171,177 @@ private val typeDeep: (String) -> Color = { t -> deepOf(typeColor(t)) }
 
 // ============================================================ 入口
 
-/** 统计区：嵌入「发现」页（课程异动置顶之下），滚动与底栏留白由宿主页负责 */
+/** 统计区预计算状态 */
+internal data class StatsPreparedData(
+    val schedule: com.fengkao.timetable.data.model.CachedSchedule?,
+    val bundle: StatsCalculator.Bundle?,
+    val portrait: StatsCalculator.TypePortrait?,
+    val tuition: Int,
+    val progress: StatsCalculator.SemesterProgress?,
+    val health: StatsCalculator.HealthIndex?,
+    val prison: StatsCalculator.PrisonIndex?,
+    val freeBlocks: StatsCalculator.FreeBlockAnalysis?,
+    val busyBlocks: List<BusyBlock>,
+    val statDays: Int,
+)
+
 @Composable
-fun StatsContent(viewModel: MainViewModel) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+internal fun rememberStatsPrepared(state: com.fengkao.timetable.ui.MainUiState): StatsPreparedData {
     val schedule = state.schedule
-    val bundle = remember(schedule, state.week, state.settings.termWeeks, state.settings) {
+    val s = state.settings
+    val periodTimes = remember(s.periodTimesJson) { s.periodTimes() }
+    val bundle = remember(schedule, state.week, s.termWeeks, periodTimes) {
         if (schedule == null) null
-        else StatsCalculator.compute(schedule.courses, state.week, state.settings.termWeeks, state.settings.periodTimes())
+        else StatsCalculator.compute(schedule.courses, state.week, s.termWeeks, periodTimes)
     }
+    if (schedule == null || bundle == null || !bundle.hasData) {
+        return StatsPreparedData(schedule, bundle, null, s.tuitionFee, null, null, null, null, s.busyBlocks, if (s.showWeekend) 7 else 5)
+    }
+    val portrait = remember(schedule, s.courseMeta) {
+        StatsCalculator.typePortrait(schedule.courses, s.courseMeta)
+    }
+    val student = schedule.student
+    val tuitionInfo = remember(schedule) {
+        MajorFee.lookup(student.major, student.className, student.department)
+    }
+    val tuition = tuitionInfo?.second ?: s.tuitionFee
+    val progress = remember(schedule, state.week, s.termWeeks) {
+        StatsCalculator.semesterProgress(schedule.courses, state.week, s.termWeeks)
+    }
+    val statDays = if (s.showWeekend) 7 else 5
+    val health = remember(schedule, state.week, periodTimes, statDays) {
+        StatsCalculator.healthIndex(schedule.courses, state.week, periodTimes, statDays)
+    }
+    val prison = remember(schedule, state.week, periodTimes, statDays) {
+        StatsCalculator.prisonIndex(schedule.courses, state.week, periodTimes, statDays)
+    }
+    val freeBlocks = remember(schedule, state.week, periodTimes, statDays, s.busyBlocks) {
+        StatsCalculator.freeBlockAnalysis(schedule.courses, state.week, periodTimes, statDays, s.busyBlocks)
+    }
+    return StatsPreparedData(
+        schedule = schedule,
+        bundle = bundle,
+        portrait = portrait,
+        tuition = tuition,
+        progress = progress,
+        health = health,
+        prison = prison,
+        freeBlocks = freeBlocks,
+        busyBlocks = s.busyBlocks,
+        statDays = statDays,
+    )
+}
 
-    var showMetaSheet by remember { mutableStateOf(false) }
-    var showBusyDialog by remember { mutableStateOf(false) }
-
-    Column(Modifier.fillMaxWidth()) {
-        Text(
-            "课表统计",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            // 小节标题直接坐在页面背景上，深色模式跟随主题（卡片内文字仍用 Token 色）
-            color = InkDark,
-            modifier = Modifier.padding(horizontal = 20.dp),
-        )
-        Text(
-            if (bundle?.hasData == true) "第 ${bundle.week} 周 · 共 ${bundle.weekCourses.size} 门课" else "暂无课表数据",
-            fontSize = 12.sp,
-            color = TEXT_WEAK,
-            modifier = Modifier.padding(horizontal = 20.dp).padding(top = 3.dp),
-        )
-        Spacer(Modifier.height(12.dp))
-
-        when {
-            schedule == null -> EmptyCard("尚未同步课表\n去「课程表」页登录并同步后查看统计")
-            bundle == null || !bundle.hasData -> EmptyCard("本周没有课程\n切到有课的周次再来查看统计")
-            else -> {
-                val portrait = remember(schedule, state.settings.courseMeta) {
-                    StatsCalculator.typePortrait(schedule.courses, state.settings.courseMeta)
-                }
-                // 学费按教务专业名自动匹配收费标准（专业 / 班级 / 学院文本最长关键词匹配）
-                val student = schedule.student
-                val tuitionInfo = remember(schedule) {
-                    MajorFee.lookup(student.major, student.className, student.department)
-                }
-                val tuition = tuitionInfo?.second ?: state.settings.tuitionFee
-                val progress = remember(schedule, state.week, state.settings.termWeeks) {
-                    StatsCalculator.semesterProgress(schedule.courses, state.week, state.settings.termWeeks)
-                }
-                // 两个趣味指数：统计范围跟随「显示周六/周日」设置
-                val statDays = if (state.settings.showWeekend) 7 else 5
-                val health = remember(schedule, state.week, state.settings) {
-                    StatsCalculator.healthIndex(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
-                    )
-                }
-                val prison = remember(schedule, state.week, state.settings) {
-                    StatsCalculator.prisonIndex(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
-                    )
-                }
-                val freeBlocks = remember(schedule, state.week, state.settings) {
-                    StatsCalculator.freeBlockAnalysis(
-                        schedule.courses, state.week, state.settings.periodTimes(), statDays,
-                        state.settings.busyBlocks,
-                    )
-                }
-                SemesterCard(progress, tuition)
+/** 将 8 张统计卡片拆分为独立 LazyColumn item，滑入可视区时再按需组合 */
+internal fun LazyListScope.statsItems(
+    prepared: StatsPreparedData,
+    onOpenMeta: () -> Unit,
+    onAddBusy: () -> Unit,
+    onRemoveBusy: (Long) -> Unit,
+) {
+    val bundle = prepared.bundle
+    item(key = "stats_header") {
+        Spacer(Modifier.height(14.dp))
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                "课表统计",
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                color = InkDark,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
+            Text(
+                if (bundle?.hasData == true) "第 ${bundle.week} 周 · 共 ${bundle.weekCourses.size} 门课" else "暂无课表数据",
+                fontSize = 12.sp,
+                color = TEXT_WEAK,
+                modifier = Modifier.padding(horizontal = 20.dp).padding(top = 3.dp),
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+    when {
+        prepared.schedule == null -> item(key = "stats_empty_sync") {
+            EmptyCard("尚未同步课表\n去「课程表」页登录并同步后查看统计")
+            Spacer(Modifier.height(80.dp))
+        }
+        bundle == null || !bundle.hasData -> item(key = "stats_empty_week") {
+            EmptyCard("本周没有课程\n切到有课的周次再来查看统计")
+            Spacer(Modifier.height(80.dp))
+        }
+        else -> {
+            item(key = "stats_semester") {
+                SemesterCard(prepared.progress!!, prepared.tuition)
                 Spacer(Modifier.height(14.dp))
+            }
+            item(key = "stats_tuition") {
                 TuitionCard(
-                    courses = schedule.courses,
-                    week = state.week,
-                    progress = progress,
-                    tuition = tuition,
+                    courses = prepared.schedule.courses,
+                    week = bundle.week,
+                    progress = prepared.progress!!,
+                    tuition = prepared.tuition,
                 )
                 Spacer(Modifier.height(14.dp))
+            }
+            item(key = "stats_profile") {
                 PeriodProfileCard(bundle)
                 Spacer(Modifier.height(14.dp))
-                TypeCard(portrait) { showMetaSheet = true }
+            }
+            item(key = "stats_type") {
+                TypeCard(prepared.portrait!!, onOpenMeta)
                 Spacer(Modifier.height(14.dp))
+            }
+            item(key = "stats_density") {
                 WeekDensityCard(bundle)
                 Spacer(Modifier.height(14.dp))
-                HealthIndexCard(health)
+            }
+            item(key = "stats_health") {
+                HealthIndexCard(prepared.health!!)
                 Spacer(Modifier.height(14.dp))
-                PrisonIndexCard(prison)
+            }
+            item(key = "stats_prison") {
+                PrisonIndexCard(prepared.prison!!)
                 Spacer(Modifier.height(14.dp))
+            }
+            item(key = "stats_free") {
                 FreeTimeCard(
-                    analysis = freeBlocks,
-                    busyBlocks = state.settings.busyBlocks,
-                    weekDays = statDays,
-                    onAdd = { showBusyDialog = true },
-                    onRemove = { viewModel.removeBusyBlock(it) },
+                    analysis = prepared.freeBlocks!!,
+                    busyBlocks = prepared.busyBlocks,
+                    weekDays = prepared.statDays,
+                    onAdd = onAddBusy,
+                    onRemove = onRemoveBusy,
                 )
+                Spacer(Modifier.height(80.dp))
             }
         }
+    }
+}
 
-        Spacer(Modifier.height(80.dp))
-
-        if (showBusyDialog) {
-            BusyBlockDialog(
-                weekDays = if (state.settings.showWeekend) 7 else 5,
-                onConfirm = { title, day, s, e -> viewModel.addBusyBlock(title, day, s, e) },
-                onDismiss = { showBusyDialog = false },
-            )
-        }
-        if (showMetaSheet && schedule != null) {
-            MetaSheet(
-                courses = schedule.courses,
-                metaMap = state.settings.courseMeta,
-                onSave = { name, meta -> viewModel.setCourseMeta(name, meta) },
-                onDismiss = { showMetaSheet = false },
-            )
-        }
+@Composable
+internal fun StatsDialogs(
+    prepared: StatsPreparedData,
+    settings: AppSettings,
+    schedule: com.fengkao.timetable.data.model.CachedSchedule?,
+    showBusyDialog: Boolean,
+    showMetaSheet: Boolean,
+    onAddBusy: (title: String, day: Int, s: Int, e: Int) -> Unit,
+    onDismissBusy: () -> Unit,
+    onSaveMeta: (String, CourseMeta) -> Unit,
+    onDismissMeta: () -> Unit,
+) {
+    if (showBusyDialog) {
+        BusyBlockDialog(
+            weekDays = prepared.statDays,
+            onConfirm = onAddBusy,
+            onDismiss = onDismissBusy,
+        )
+    }
+    if (showMetaSheet && schedule != null) {
+        MetaSheet(
+            courses = schedule.courses,
+            metaMap = settings.courseMeta,
+            onSave = onSaveMeta,
+            onDismiss = onDismissMeta,
+        )
     }
 }
 
@@ -386,27 +441,57 @@ private fun StatLine(
     }
 }
 
-/** 横向条形：轨道 #EDF0F5 / 8dp 高 / 全圆角，填充可带渐变 */
+/** 横向条形：轨道 + 圆角渐变填充，支持 lambda 在绘制阶段读取动画值避免重组 */
 @Composable
 private fun HBar(
-    fraction: Float,
-    fill: Brush,
+    fraction: () -> Float,
+    colors: List<Color>,
     modifier: Modifier = Modifier,
 ) {
-    Box(
+    val trackColor = TRACK
+    Spacer(
         modifier
             .height(8.dp)
-            .clip(RoundedCornerShape(99.dp))
-            .background(TRACK)
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .height(8.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .background(fill)
-        )
-    }
+            .drawWithCache {
+                val r = CornerRadius(size.height * 0.5f)
+                val fillBrush = Brush.horizontalGradient(colors)
+                onDrawBehind {
+                    drawRoundRect(color = trackColor, cornerRadius = r, size = size)
+                    val f = fraction().coerceIn(0f, 1f)
+                    if (f > 0f) {
+                        drawRoundRect(
+                            brush = fillBrush,
+                            cornerRadius = r,
+                            size = Size(size.width * f, size.height),
+                        )
+                    }
+                }
+            }
+    )
+}
+
+/** 共享双极渐变进度条 + 白描边圆滑块（在绘制阶段读取进度，零重组与画刷分配） */
+@Composable
+private fun GradientProgressSlider(fraction: () -> Float) {
+    val trackColor = TRACK
+    Spacer(
+        Modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .drawWithCache {
+                val cr = CornerRadius(4.dp.toPx())
+                val brush = Brush.horizontalGradient(listOf(INDIGO, Color(0xFF8FDCC0)))
+                val rThumb = 6.dp.toPx()
+                val stroke = Stroke(1.dp.toPx())
+                onDrawBehind {
+                    drawRoundRect(brush = brush, cornerRadius = cr, size = size)
+                    val x = (size.width * fraction()).coerceIn(rThumb, (size.width - rThumb).coerceAtLeast(rThumb))
+                    val c = Offset(x, size.height * 0.5f)
+                    drawCircle(Color.White, radius = rThumb, center = c)
+                    drawCircle(trackColor, radius = rThumb, center = c, style = stroke)
+                }
+            }
+    )
 }
 
 @Composable
@@ -434,31 +519,13 @@ private fun SemesterCard(
 ) {
     val perLesson = if (b.totalLessons > 0) tuition.toDouble() / b.totalLessons else 0.0
     val consumed = perLesson * b.doneLessons
-    StatCard(Icons.Outlined.TrendingUp, "学期进度追踪", INDIGO) {
+    StatCard(AppIcons.Outlined.TrendingUp, "学期进度追踪", INDIGO) {
         Spacer(Modifier.height(4.dp))
 
         // 进度条：与「课程类型画像 · 专业课 vs 水课」同款——双极渐变条 + 白描边滑块
         // 左端 = 开学，右端 = 期末；滑块停在「已上百分比」处（600ms 入场补间）
         val frac = animateFraction(b.percent / 100f)
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-        ) {
-            drawRoundRect(
-                brush = Brush.horizontalGradient(listOf(INDIGO, Color(0xFF8FDCC0))),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-                size = size,
-            )
-            val x = (size.width * frac.value).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
-            drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(x, size.height / 2))
-            drawCircle(
-                TRACK,
-                radius = 6.dp.toPx(),
-                center = Offset(x, size.height / 2),
-                style = Stroke(1.dp.toPx()),
-            )
-        }
+        GradientProgressSlider { frac.value }
         Spacer(Modifier.height(4.dp))
         Row {
             Text(
@@ -510,11 +577,11 @@ private fun TuitionCard(
     val todayValue = todayLessons * perLesson
     val maxValue = (daily.maxOrNull() ?: 0) * perLesson
 
-    StatCard(Icons.Outlined.AccountBalanceWallet, "学费换算", AMBER) {
+    StatCard(AppIcons.Outlined.AccountBalanceWallet, "学费换算", AMBER) {
         Spacer(Modifier.height(2.dp))
 
         // 每节课价值（大数字，金额固定琥珀）
-        Row(verticalAlignment = Alignment.Bottom) {
+        Row {
             Text(
                 "%.1f".format(perLesson),
                 fontSize = 40.sp,
@@ -523,12 +590,13 @@ private fun TuitionCard(
                 lineHeight = 44.sp,
                 letterSpacing = (-0.5).sp,
                 style = NUM_STYLE,
+                modifier = Modifier.alignByBaseline(),
             )
             Text(
                 " 元 / 节",
                 fontSize = 13.sp,
                 color = TEXT_WEAK,
-                modifier = Modifier.padding(bottom = 7.dp),
+                modifier = Modifier.alignByBaseline(),
             )
         }
         Text(
@@ -551,18 +619,16 @@ private fun TuitionCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "周${DAY_NAMES[d]}" + if (isToday) " ·今天" else "",
+                    "周${DAY_NAMES[d]}" + if (isToday) " 今天" else "",
                     fontSize = 11.sp,
                     fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal,
                     color = if (isToday) AMBER_DEEP else TEXT_SUB,
                     modifier = Modifier.width(78.dp),
                 )
                 HBar(
-                    if (maxValue > 0) (value / maxValue).toFloat() else 0f,
-                    Brush.horizontalGradient(
-                        if (isToday) listOf(Color(0xFFFFD666), Color(0xFFE8890C))
-                        else listOf(AMBER.copy(alpha = 0.55f), AMBER)
-                    ),
+                    { if (maxValue > 0) (value / maxValue).toFloat() else 0f },
+                    if (isToday) listOf(Color(0xFFFFD666), Color(0xFFE8890C))
+                    else listOf(AMBER.copy(alpha = 0.55f), AMBER),
                     Modifier.weight(1f),
                 )
                 Text(
@@ -585,13 +651,13 @@ private fun TuitionCard(
         val burn = animateFraction(progress.percent / 100f)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                Icons.Outlined.LocalFireDepartment,
+                AppIcons.Outlined.LocalFireDepartment,
                 contentDescription = null,
                 Modifier.size(14.dp),
                 tint = AMBER,
             )
             Spacer(Modifier.width(6.dp))
-            HBar(burn.value, Brush.horizontalGradient(listOf(Color(0xFFFFD666), Color(0xFFE8890C))), Modifier.weight(1f))
+            HBar({ burn.value }, listOf(Color(0xFFFFD666), Color(0xFFE8890C)), Modifier.weight(1f))
             Text(
                 " ${progress.percent}%",
                 fontSize = 10.sp,
@@ -624,7 +690,7 @@ private fun TuitionCard(
 @Composable
 private fun PeriodProfileCard(b: StatsCalculator.Bundle) {
     val total = b.morningLessons + b.afternoonLessons + b.eveningLessons
-    StatCard(Icons.Outlined.WbTwilight, "时段分布画像", INDIGO) {
+    StatCard(AppIcons.Outlined.WbTwilight, "时段分布画像", INDIGO) {
         // 趣味标签（评价胶囊）
         Row(verticalAlignment = Alignment.CenterVertically) {
             EvalTag("早八受害者指数 ${b.earlyPercent}%", b.earlyLevel, degreeColor(b.earlyPercent))
@@ -718,7 +784,7 @@ private fun TypeCard(
     onEdit: () -> Unit,
 ) {
     StatCard(
-        Icons.Outlined.MenuBook,
+        AppIcons.Outlined.MenuBook,
         "课程类型画像",
         INDIGO,
         trailing = {
@@ -769,25 +835,7 @@ private fun TypeCard(
         Spacer(Modifier.height(8.dp))
 
         // 双极渐变条 + 白描边滑块
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-        ) {
-            drawRoundRect(
-                brush = Brush.horizontalGradient(listOf(INDIGO, Color(0xFF8FDCC0))),
-                cornerRadius = CornerRadius(4.dp.toPx()),
-                size = size,
-            )
-            val x = (size.width * majorPct / 100f).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
-            drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(x, size.height / 2))
-            drawCircle(
-                TRACK,
-                radius = 6.dp.toPx(),
-                center = Offset(x, size.height / 2),
-                style = Stroke(1.dp.toPx()),
-            )
-        }
+        GradientProgressSlider { majorPct / 100f }
         Spacer(Modifier.height(4.dp))
         Row {
             Text(
@@ -857,7 +905,7 @@ private fun TypePie(
 /** 周度密度卡：柱状图 + 死亡/快乐日 + 单双周对比 + 课间换算 */
 @Composable
 private fun WeekDensityCard(b: StatsCalculator.Bundle) {
-    StatCard(Icons.Outlined.Equalizer, "周度密度", INDIGO) {
+    StatCard(AppIcons.Outlined.Equalizer, "周度密度", INDIGO) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             b.deathDay?.let { SoftPill("死亡星期${DAY_NAMES[it]}", RED_SOFT, RED_DEEP) }
             b.happyDay?.let { SoftPill("快乐星期${DAY_NAMES[it]}", GREEN_SOFT, GREEN_DEEP) }
@@ -868,78 +916,81 @@ private fun WeekDensityCard(b: StatsCalculator.Bundle) {
         // 顶部预留 20dp 给数值标签，避免与上方胶囊重叠
         val maxV = (b.dailyLessons.maxOrNull() ?: 0).coerceAtLeast(1)
         val minV = b.dailyLessons.filter { it > 0 }.minOrNull() ?: -1
-        Canvas(
+        Spacer(
             Modifier
                 .fillMaxWidth()
                 .height(132.dp)
-        ) {
-            val gap = 14.dp.toPx()
-            val plotH = size.height - 20.dp.toPx()
-            val barW = (size.width - gap * 6) / 7
-            for (d in 0 until 7) {
-                val v = b.dailyLessons[d]
-                val x = d * (barW + gap)
-                val color = when {
-                    v == 0 -> ZERO_GRAY
-                    v == maxV -> RED
-                    v == minV -> GREEN
-                    else -> when {
-                        v * 100 / maxV <= 25 -> BAR_RAMP[0]
-                        v * 100 / maxV <= 50 -> BAR_RAMP[1]
-                        v * 100 / maxV <= 75 -> BAR_RAMP[2]
-                        else -> BAR_RAMP[3]
+                .drawWithCache {
+                    val gap = 14.dp.toPx()
+                    val plotH = size.height - 20.dp.toPx()
+                    val barW = (size.width - gap * 6) / 7
+                    val zeroR = CornerRadius(2.dp.toPx())
+                    val barR = CornerRadius(4.dp.toPx())
+                    val zeroW = 4.dp.toPx()
+                    val zeroH = 3.dp.toPx()
+                    val labelOff8 = 8.dp.toPx()
+                    val dayOff12 = 12.sp.toPx()
+                    val extraH4 = 4.dp.toPx()
+                    val textSizePx = 10.sp.toPx()
+                    val zeroPaint = android.graphics.Paint().apply {
+                        setColor(android.graphics.Color.argb(255, 0xC2, 0xC9, 0xD6))
+                        textAlign = android.graphics.Paint.Align.CENTER
+                        textSize = textSizePx
+                        isAntiAlias = true
                     }
-                }
-                if (v == 0) {
-                    // 0 值：基线短虚线小圆点 + 「0」
-                    drawRoundRect(
-                        color = ZERO_GRAY,
-                        topLeft = Offset(x + barW / 2 - 4.dp.toPx() / 2, size.height - 3.dp.toPx()),
-                        size = Size(4.dp.toPx(), 3.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx()),
-                    )
-                    drawContext.canvas.nativeCanvas.drawText(
-                        "0", x + barW / 2, size.height - 8.dp.toPx(),
-                        android.graphics.Paint().apply {
-                            setColor(android.graphics.Color.argb(255, 0xC2, 0xC9, 0xD6))
-                            textAlign = android.graphics.Paint.Align.CENTER
-                            textSize = 10.sp.toPx()
-                            isAntiAlias = true
-                        },
-                    )
-                } else {
-                    val h = plotH * v / maxV
-                    // 顶部 4dp 圆角（底部平齐：矩形下延后裁切）
-                    clipRect(left = x, top = 0f, right = x + barW, bottom = size.height) {
-                        drawRoundRect(
-                            color = color,
-                            topLeft = Offset(x, size.height - h),
-                            size = Size(barW, h + 4.dp.toPx()),
-                            cornerRadius = CornerRadius(4.dp.toPx()),
-                        )
+                    val valPaint = android.graphics.Paint().apply {
+                        setColor(android.graphics.Color.argb(255, 0x1F, 0x24, 0x30))
+                        textAlign = android.graphics.Paint.Align.CENTER
+                        textSize = textSizePx
+                        isAntiAlias = true
                     }
-                    drawContext.canvas.nativeCanvas.drawText(
-                        "$v", x + barW / 2, size.height - h - 8.dp.toPx(),
-                        android.graphics.Paint().apply {
-                            setColor(android.graphics.Color.argb(255, 0x1F, 0x24, 0x30))
-                            textAlign = android.graphics.Paint.Align.CENTER
-                            textSize = 10.sp.toPx()
-                            isAntiAlias = true
-                        },
-                    )
-                }
-                // 星期标签（与柱同 x，保证对齐）
-                drawContext.canvas.nativeCanvas.drawText(
-                    DAY_NAMES[d], x + barW / 2, size.height + 12.sp.toPx(),
-                    android.graphics.Paint().apply {
+                    val dayPaint = android.graphics.Paint().apply {
                         setColor(android.graphics.Color.argb(255, 0x9A, 0xA3, 0xB2))
                         textAlign = android.graphics.Paint.Align.CENTER
-                        textSize = 10.sp.toPx()
+                        textSize = textSizePx
                         isAntiAlias = true
-                    },
-                )
-            }
-        }
+                    }
+                    onDrawBehind {
+                        val nc = drawContext.canvas.nativeCanvas
+                        for (d in 0 until 7) {
+                            val v = b.dailyLessons[d]
+                            val x = d * (barW + gap)
+                            val color = when {
+                                v == 0 -> ZERO_GRAY
+                                v == maxV -> RED
+                                v == minV -> GREEN
+                                else -> when {
+                                    v * 100 / maxV <= 25 -> BAR_RAMP[0]
+                                    v * 100 / maxV <= 50 -> BAR_RAMP[1]
+                                    v * 100 / maxV <= 75 -> BAR_RAMP[2]
+                                    else -> BAR_RAMP[3]
+                                }
+                            }
+                            if (v == 0) {
+                                drawRoundRect(
+                                    color = ZERO_GRAY,
+                                    topLeft = Offset(x + barW / 2 - zeroW / 2, size.height - zeroH),
+                                    size = Size(zeroW, zeroH),
+                                    cornerRadius = zeroR,
+                                )
+                                nc.drawText("0", x + barW / 2, size.height - labelOff8, zeroPaint)
+                            } else {
+                                val h = plotH * v / maxV
+                                clipRect(left = x, top = 0f, right = x + barW, bottom = size.height) {
+                                    drawRoundRect(
+                                        color = color,
+                                        topLeft = Offset(x, size.height - h),
+                                        size = Size(barW, h + extraH4),
+                                        cornerRadius = barR,
+                                    )
+                                }
+                                nc.drawText("$v", x + barW / 2, size.height - h - labelOff8, valPaint)
+                            }
+                            nc.drawText(DAY_NAMES[d], x + barW / 2, size.height + dayOff12, dayPaint)
+                        }
+                    }
+                }
+        )
         Spacer(Modifier.height(18.dp))
 
         // 单双周对比
@@ -980,7 +1031,7 @@ private fun nightTone(level: Int): Color = when (level) {
 @Composable
 private fun HealthIndexCard(h: StatsCalculator.HealthIndex) {
     val color = healthColor(h.score)
-    StatCard(Icons.Outlined.Eco, "作息健康指数", GREEN) {
+    StatCard(AppIcons.Outlined.Eco, "作息健康指数", GREEN) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             ScoreRing(h.score, color, "健康分")
             Spacer(Modifier.width(16.dp))
@@ -1030,32 +1081,42 @@ private fun HealthIndexCard(h: StatsCalculator.HealthIndex) {
 private fun ScoreRing(score: Int, color: Color, label: String) {
     val sweepState = animateFraction(score / 100f)
     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(88.dp)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val stroke = 9.dp.toPx()
-            val inset = stroke / 2f
-            val rect = Size(size.width - inset * 2, size.height - inset * 2)
-            drawArc(
-                color = TRACK,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = rect,
-                style = Stroke(stroke),
-            )
-            val sweep = 360f * sweepState.value
-            if (sweep > 0.5f) {
-                drawArc(
-                    color = color,
-                    startAngle = -90f,
-                    sweepAngle = sweep,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = rect,
-                    style = Stroke(stroke, cap = StrokeCap.Round),
-                )
-            }
-        }
+        val trackColor = TRACK
+        Spacer(
+            Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val stroke = 9.dp.toPx()
+                    val inset = stroke / 2f
+                    val topLeft = Offset(inset, inset)
+                    val rect = Size(size.width - inset * 2, size.height - inset * 2)
+                    val bgStroke = Stroke(stroke)
+                    val fgStroke = Stroke(stroke, cap = StrokeCap.Round)
+                    onDrawBehind {
+                        drawArc(
+                            color = trackColor,
+                            startAngle = 0f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = rect,
+                            style = bgStroke,
+                        )
+                        val sweep = 360f * sweepState.value
+                        if (sweep > 0.5f) {
+                            drawArc(
+                                color = color,
+                                startAngle = -90f,
+                                sweepAngle = sweep,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = rect,
+                                style = fgStroke,
+                            )
+                        }
+                    }
+                }
+        )
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 "$score",
@@ -1090,8 +1151,8 @@ private fun AdviceBlock(text: String) {
 @Composable
 private fun PrisonIndexCard(p: StatsCalculator.PrisonIndex) {
     val color = degreeColor(p.score)
-    StatCard(Icons.Outlined.EventSeat, "课程坐牢指数", RED) {
-        Row(verticalAlignment = Alignment.Bottom) {
+    StatCard(AppIcons.Outlined.EventSeat, "课程坐牢指数", RED) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "${p.score}",
                 fontSize = 46.sp,
@@ -1100,8 +1161,9 @@ private fun PrisonIndexCard(p: StatsCalculator.PrisonIndex) {
                 lineHeight = 48.sp,
                 letterSpacing = (-0.5).sp,
                 style = NUM_STYLE,
+                modifier = Modifier.alignByBaseline(),
             )
-            Text(" 分", fontSize = 13.sp, color = TEXT_WEAK, modifier = Modifier.padding(bottom = 8.dp))
+            Text(" 分", fontSize = 13.sp, color = TEXT_WEAK, modifier = Modifier.alignByBaseline())
             Spacer(Modifier.weight(1f))
             SoftPill(p.level, softOf(color), deepOf(color))
         }
@@ -1109,7 +1171,7 @@ private fun PrisonIndexCard(p: StatsCalculator.PrisonIndex) {
 
         // 坐牢程度条（程度色阶）
         val prisonFill = animateFraction(p.score / 100f)
-        HBar(prisonFill.value, Brush.horizontalGradient(listOf(color.copy(alpha = 0.55f), color)))
+        HBar({ prisonFill.value }, listOf(color.copy(alpha = 0.55f), color))
 
         Spacer(Modifier.height(14.dp))
 
@@ -1121,7 +1183,7 @@ private fun PrisonIndexCard(p: StatsCalculator.PrisonIndex) {
                     StatsCalculator.DAY_AM -> INDIGO to Color.White
                     StatsCalculator.DAY_PM -> AMBER to Color.White
                     StatsCalculator.DAY_BUSY -> BUSY_TRACK to TEXT_SUB
-                    else -> Color(0xFFF2F4F8) to TEXT_WEAK
+                    else -> TRACK to TEXT_WEAK
                 }
                 Box(
                     Modifier
@@ -1188,9 +1250,9 @@ private fun fmtClock(min: Int): String = "%02d:%02d".format(min / 60, min % 60)
 
 /** 推荐用途胶囊配色 + 图标：午休=琥珀+月亮 / 自习=靛蓝+书本 / 外出=紫+脚步 */
 private fun tagStyle(tag: String): Triple<Color, Color, androidx.compose.ui.graphics.vector.ImageVector> = when {
-    "午休" in tag -> Triple(AMBER_SOFT, AMBER_DEEP, Icons.Outlined.NightsStay)
-    "自习" in tag -> Triple(INDIGO_SOFT, INDIGO_DEEP, Icons.Outlined.MenuBook)
-    else -> Triple(PURPLE_SOFT, PURPLE_DEEP, Icons.Outlined.DirectionsWalk)
+    "午休" in tag -> Triple(AMBER_SOFT, AMBER_DEEP, AppIcons.Outlined.NightsStay)
+    "自习" in tag -> Triple(INDIGO_SOFT, INDIGO_DEEP, AppIcons.Outlined.MenuBook)
+    else -> Triple(PURPLE_SOFT, PURPLE_DEEP, AppIcons.Outlined.DirectionsWalk)
 }
 
 /**
@@ -1205,7 +1267,7 @@ private fun FreeTimeCard(
     onAdd: () -> Unit,
     onRemove: (Long) -> Unit,
 ) {
-    StatCard(Icons.Outlined.HourglassEmpty, "空闲时间块分析", GREEN) {
+    StatCard(AppIcons.Outlined.HourglassEmpty, "空闲时间块分析", GREEN) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "本周空闲 ${fmtDur(analysis.totalFreeMinutes)} · 日均 ${fmtDur(analysis.avgFreeMinutes)}",
@@ -1479,7 +1541,7 @@ private fun MetaSheet(
     onSave: (String, CourseMeta) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val distinct = courses.distinctBy { it.name }.sortedBy { it.name }
+    val distinct = remember(courses) { courses.distinctBy { it.name }.sortedBy { it.name } }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 20.dp)) {
             Text("调整课程类型标签", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = TEXT_MAIN)
@@ -1491,8 +1553,7 @@ private fun MetaSheet(
             )
             Spacer(Modifier.height(8.dp))
             LazyColumn {
-                items(distinct.size) { i ->
-                    val c = distinct[i]
+                items(distinct, key = { it.name }) { c ->
                     val init = metaMap[c.name]
                         ?: CourseMeta(
                             type = CourseType.infer(c.name),
@@ -1562,7 +1623,6 @@ private fun MetaSheet(
                                     .width(70.dp)
                                     .height(50.dp),
                             )
-                            Spacer(Modifier.width(10.dp))
                         }
                     }
                 }

@@ -41,7 +41,7 @@ abstract class BaseWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        WidgetAlarm.cancel(context)
+        if (!anyBound(context)) WidgetAlarm.cancel(context)
     }
 
     private fun refreshInBackground(context: Context) {

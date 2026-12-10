@@ -1,10 +1,13 @@
 package com.fengkao.timetable.ui
 
 import android.app.Application
+import android.content.res.Configuration
+import androidx.core.content.res.ResourcesCompat
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.fengkao.timetable.R
 import com.fengkao.timetable.TimetableApp
 import com.fengkao.timetable.SyncScheduler
 import com.fengkao.timetable.data.ScheduleRepository
@@ -14,7 +17,15 @@ import com.fengkao.timetable.data.local.AppSettings
 import com.fengkao.timetable.data.model.CachedSchedule
 import com.fengkao.timetable.data.model.PeriodTime
 import com.fengkao.timetable.data.model.CourseChange
+import com.fengkao.timetable.ui.theme.BackdropTheme
+import com.fengkao.timetable.ui.theme.HorizonBitmapCache
+import com.fengkao.timetable.ui.theme.ThemeMode
+import com.fengkao.timetable.ui.theme.ThemePreference
+import com.fengkao.timetable.ui.theme.runtimeBackdropLuma
+import com.fengkao.timetable.ui.theme.updateBackdropTheme
 import com.fengkao.timetable.widget.WidgetUpdater
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -79,8 +90,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
 
-    private val today: LocalDate = TermCalculator.today()
+    /** 动态读取当日日期，避免应用跨午夜常驻内存时日期/周次停留在昨天 */
+    private val today: LocalDate get() = TermCalculator.today()
     private var manualTermSelection = false
+    /** 不记住密码登录时仅在当前会话内存中保留密码，供首次拉课与重试使用 */
+    private var sessionPassword: String? = null
 
     init {
         bootstrap()
@@ -101,8 +115,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun observeStoredSettings() = viewModelScope.launch {
         state.filter { it.bootstrapped }.first()
         container.settings.flow.collect { settings ->
-            com.fengkao.timetable.ui.theme.ThemePreference.mode =
-                com.fengkao.timetable.ui.theme.ThemeMode.of(settings.themeMode)
+            val autoTheme = com.fengkao.timetable.ui.theme.BackdropTheme.isAuto(settings.backdropTheme)
+            com.fengkao.timetable.ui.theme.ThemePreference.useSystemDefaultTheme = autoTheme
+            if (autoTheme) {
+                com.fengkao.timetable.ui.theme.ThemePreference.mode =
+                    com.fengkao.timetable.ui.theme.ThemeMode.System
+            } else {
+                val themeObj = com.fengkao.timetable.ui.theme.BackdropTheme.of(settings.backdropTheme)
+                com.fengkao.timetable.ui.theme.ThemePreference.manualBackdropTheme = themeObj
+                com.fengkao.timetable.ui.theme.ThemePreference.mode = when {
+                    settings.customBackdropPath.isNotBlank() -> com.fengkao.timetable.ui.theme.ThemeMode.System
+                    !themeObj.adaptivePolarity -> if (themeObj.defaultDark) com.fengkao.timetable.ui.theme.ThemeMode.Dark else com.fengkao.timetable.ui.theme.ThemeMode.Light
+                    else -> com.fengkao.timetable.ui.theme.ThemeMode.System
+                }
+                com.fengkao.timetable.ui.theme.updateBackdropTheme(themeObj)
+            }
+            com.fengkao.timetable.ui.theme.ThemePreference.textureOverlay = settings.kyotoDigits
+            com.fengkao.timetable.ui.theme.ThemePreference.fontStyle =
+                com.fengkao.timetable.ui.theme.AppFontStyle.of(settings.fontStyle)
+            com.fengkao.timetable.ui.theme.ThemePreference.customBackdropPath = settings.customBackdropPath
             val previous = _state.value.settings
             val fresh = if (settings.lastSyncAt > 0 && settings.lastSyncAt != previous.lastSyncAt && settings.account == previous.account) {
                 withContext(Dispatchers.IO) { container.cache.load() }
@@ -165,14 +196,83 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { container.notes.addImageBytes(bytes) }
 
     private fun bootstrap() = viewModelScope.launch {
+        val app = getApplication<Application>()
         var s = container.settings.first()
-        val cached = withContext(Dispatchers.IO) { container.cache.load() }
+        val configNight = (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val autoTheme = BackdropTheme.isAuto(s.backdropTheme)
+        ThemePreference.useSystemDefaultTheme = autoTheme
+        val mode = when {
+            s.customBackdropPath.isNotBlank() -> ThemeMode.System
+            autoTheme -> ThemeMode.System
+            else -> {
+                val manual = BackdropTheme.of(s.backdropTheme)
+                if (!manual.adaptivePolarity) {
+                    if (manual.defaultDark) ThemeMode.Dark else ThemeMode.Light
+                } else {
+                    ThemeMode.System
+                }
+            }
+        }
+        ThemePreference.mode = mode
+        val isDark = when (mode) {
+            ThemeMode.Dark -> true
+            ThemeMode.Light -> false
+            ThemeMode.System -> configNight
+        }
+        val initialBackdrop = BackdropTheme.resolve(s.backdropTheme, isDark)
+        if (!autoTheme) ThemePreference.manualBackdropTheme = initialBackdrop
+        com.fengkao.timetable.ui.theme.updateThemeDark(isDark)
+        updateBackdropTheme(initialBackdrop)
+        ThemePreference.textureOverlay = s.kyotoDigits
+        ThemePreference.fontStyle =
+            com.fengkao.timetable.ui.theme.AppFontStyle.of(s.fontStyle)
+        ThemePreference.customBackdropPath = s.customBackdropPath
+        val dm = app.resources.displayMetrics
+        val calendarTerm = TermCalculator.autoTerm(today)
+
+        val (cached, currentCache, warmBackdrop) = coroutineScope {
+            val cachedJob = async(Dispatchers.IO) { container.cache.load() }
+            val fontsJob = async(Dispatchers.IO) {
+                if (s.fontStyle == "dot") {
+                    runCatching { ResourcesCompat.getFont(app, R.font.doto_bold) }
+                    runCatching { ResourcesCompat.getFont(app, R.font.space_mono_bold) }
+                    runCatching { ResourcesCompat.getFont(app, R.font.space_mono_regular) }
+                } else {
+                    runCatching { ResourcesCompat.getFont(app, R.font.barlow_bold) }
+                    runCatching { ResourcesCompat.getFont(app, R.font.plex_mono_medium) }
+                }
+            }
+            val backdropJob = async(if (s.customBackdropPath.isNotBlank()) Dispatchers.IO else Dispatchers.Default) {
+                if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                    HorizonBitmapCache.getOrRender(
+                        widthPx = dm.widthPixels,
+                        heightPx = dm.heightPixels,
+                        theme = initialBackdrop,
+                        isDark = isDark,
+                        showTexture = s.kyotoDigits,
+                        density = dm.density,
+                        customImagePath = s.customBackdropPath,
+                    )
+                } else null
+            }
+            val c = cachedJob.await()
+            val cur = if (c != null && TermSpec(c.xnm, c.term) == calendarTerm) {
+                c
+            } else {
+                withContext(Dispatchers.IO) { container.cache.load(calendarTerm) }
+            }
+            fontsJob.await()
+            Triple(c, cur, backdropJob.await())
+        }
+
+        if (warmBackdrop != null) {
+            runtimeBackdropLuma = warmBackdrop.lumaProfile
+        }
         if (!s.welcomeInitialized) {
             container.settings.initializeWelcome(s.account.isNotBlank() || cached != null)
             s = container.settings.first()
         }
-        val calendarTerm = TermCalculator.autoTerm(today)
-        val currentCache = container.cache.load(calendarTerm)
         // Keep showing the last good semester until the new one has actual courses.
         val schedule = listOfNotNull(currentCache?.takeIf { it.courses.isNotEmpty() }, cached)
             .maxWithOrNull(compareBy { schedule: CachedSchedule -> TermSpec(schedule.xnm, schedule.term).rank })
@@ -188,7 +288,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (s.account.isNotBlank()) {
-            SyncScheduler.ensure(getApplication())
+            SyncScheduler.ensure(app)
             if (s.autoSync) sync()
         }
         refreshWidgets()
@@ -238,32 +338,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         _state.update { it.copy(loginBusy = true, loginError = null) }
         viewModelScope.launch {
+            sessionPassword = password
             container.settings.saveCredentials(account, password.takeIf { remember }, baseUrl, remember)
-            container.cache.clear()
+            withContext(Dispatchers.IO) { container.cache.clear() }
             val s = container.settings.first()
             val term = TermCalculator.autoTerm(today)
             _state.update {
                 it.copy(
                     loggedIn = true, loginBusy = false,
                     settings = s, term = term,
-                    week = TermCalculator.weekOf(termStartOf(s, term), today),
+                    week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                     firstFetchActive = true, firstFetchFailed = false, fetchLogs = emptyList(),
                 )
             }
             SyncScheduler.ensure(getApplication())
-            logTo("连接教务系统，登录账号…")
-            // 自动模式（requested=null）：仓库内部按时间定位学期、逐候选回退，并附带校历抓取
-            val outcome = doSync(null) { msg -> logTo(msg) }
-            if (outcome is ScheduleRepository.SyncOutcome.Failure) {
-                logTo("获取失败：${outcome.message}")
-                _state.update { it.copy(firstFetchActive = false, firstFetchFailed = true) }
-            } else {
-                // 校历开学日期可能在本次同步中自动填入，重算当前周
-                reloadSettings()
-                jumpToday()
-                _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
-            }
-            refreshWidgets()
+            runFirstFetch(password)
         }
     }
 
@@ -272,20 +361,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.firstFetchActive) return
         viewModelScope.launch {
             _state.update { it.copy(firstFetchActive = true, firstFetchFailed = false, fetchLogs = emptyList()) }
-            logTo("连接教务系统，登录账号…")
-            // 自动模式：附带校历抓取（同首次登录）
-            val outcome = doSync(null) { msg -> logTo(msg) }
-            if (outcome is ScheduleRepository.SyncOutcome.Failure) {
-                logTo("获取失败：${outcome.message}")
-                _state.update { it.copy(firstFetchActive = false, firstFetchFailed = true) }
-            } else {
-                // 校历开学日期可能在本次同步中自动填入，重算当前周
-                reloadSettings()
-                jumpToday()
-                _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
-            }
-            refreshWidgets()
+            runFirstFetch(sessionPassword)
         }
+    }
+
+    private suspend fun runFirstFetch(passwordOverride: String?) {
+        logTo("连接教务系统，登录账号…")
+        val outcome = doSync(term = null, passwordOverride = passwordOverride) { msg -> logTo(msg) }
+        if (outcome is ScheduleRepository.SyncOutcome.Failure) {
+            logTo("获取失败：${outcome.message}")
+            _state.update { it.copy(firstFetchActive = false, firstFetchFailed = true) }
+        } else {
+            reloadSettings()
+            jumpToday()
+            _state.update { it.copy(firstFetchActive = false, firstFetchFailed = false) }
+        }
+        refreshWidgets()
     }
 
     /** 首次获取失败后跳过（使用本地缓存/空数据进入应用） */
@@ -296,9 +387,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         viewModelScope.launch {
+            sessionPassword = null
             container.backgroundSyncError.value = null
             container.settings.logout()
-            container.cache.clear()
+            withContext(Dispatchers.IO) { container.cache.clear() }
             _state.update {
                 MainUiState(
                     bootstrapped = true,
@@ -320,22 +412,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.term) return
         manualTermSelection = true
-        val s = _state.value.settings
-        val cached = container.cache.load(term)
-        if (cached == null) {
-            // Do not blank a working timetable while an uncached term is loading.
-            sync(term)
-            return
+        viewModelScope.launch {
+            val s = _state.value.settings
+            val cached = withContext(Dispatchers.IO) { container.cache.load(term) }
+            if (cached == null) {
+                doSync(term)
+                return@launch
+            }
+            _state.update {
+                it.copy(
+                    term = term,
+                    week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
+                    schedule = cached,
+                    syncMessage = null,
+                )
+            }
+            doSync(term)
         }
-        _state.update {
-            it.copy(
-                term = term,
-                week = TermCalculator.weekOf(termStartOf(s, term), today),
-                schedule = cached,
-                syncMessage = null,
-            )
-        }
-        sync(term)
     }
 
     /** 后台静默同步（定期/手动刷新），无进度页 */
@@ -344,13 +437,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 可等待的同步：供登录后的首次获取 await 使用；onLog 输出阶段日志 */
     private suspend fun doSync(
         term: TermSpec? = null,
+        passwordOverride: String? = sessionPassword,
         onLog: (String) -> Unit = {},
     ): ScheduleRepository.SyncOutcome {
         if (_state.value.syncing) {
             return ScheduleRepository.SyncOutcome.Failure("已有同步任务在进行")
         }
         _state.update { it.copy(syncing = true, syncMessage = null) }
-        val outcome = container.repository.sync(term, onLog)
+        val outcome = container.repository.sync(term, passwordOverride = passwordOverride, onLog = onLog)
         when (outcome) {
             is ScheduleRepository.SyncOutcome.Success -> {
                 container.backgroundSyncError.value = null
@@ -420,10 +514,204 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         container.settings.setPredictiveBack(value)
     }
 
-    fun setThemeMode(mode: com.fengkao.timetable.ui.theme.ThemeMode) {
-        // 先落内存偏好，界面立即切换；随后写入设置供冷启动读取。
-        com.fengkao.timetable.ui.theme.ThemePreference.mode = mode
-        viewModelScope.launch { container.settings.setThemeMode(mode.stored) }
+    fun setAutoBackdropTheme() {
+        com.fengkao.timetable.ui.theme.ThemePreference.useSystemDefaultTheme = true
+        com.fengkao.timetable.ui.theme.ThemePreference.mode = com.fengkao.timetable.ui.theme.ThemeMode.System
+        val configNight = (getApplication<Application>().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        com.fengkao.timetable.ui.theme.updateThemeDark(configNight)
+        com.fengkao.timetable.ui.theme.updateBackdropTheme(
+            if (configNight) BackdropTheme.NothingDark else BackdropTheme.SwissInstrument
+        )
+        val oldCustom = _state.value.settings.customBackdropPath
+        if (oldCustom.isNotBlank()) {
+            com.fengkao.timetable.ui.theme.ThemePreference.customBackdropPath = ""
+        }
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(
+                    backdropTheme = BackdropTheme.AUTO_STORED,
+                    themeMode = ThemeMode.System.stored,
+                    customBackdropPath = "",
+                )
+            )
+        }
+        viewModelScope.launch {
+            container.settings.setBackdropTheme(BackdropTheme.AUTO_STORED)
+            container.settings.setThemeMode(ThemeMode.System.stored)
+            if (oldCustom.isNotBlank()) {
+                container.settings.setCustomBackdropPath("")
+                withContext(Dispatchers.IO) { runCatching { java.io.File(oldCustom).delete() } }
+            }
+        }
+    }
+
+    fun setBackdropTheme(theme: com.fengkao.timetable.ui.theme.BackdropTheme) {
+        com.fengkao.timetable.ui.theme.ThemePreference.useSystemDefaultTheme = false
+        com.fengkao.timetable.ui.theme.ThemePreference.manualBackdropTheme = theme
+        com.fengkao.timetable.ui.theme.updateBackdropTheme(theme)
+        // 单极性主题自动同步深浅外观，双极性主题跟随系统深浅自动调整
+        val syncedMode = if (!theme.adaptivePolarity) {
+            if (theme.defaultDark) com.fengkao.timetable.ui.theme.ThemeMode.Dark
+            else com.fengkao.timetable.ui.theme.ThemeMode.Light
+        } else {
+            com.fengkao.timetable.ui.theme.ThemeMode.System
+        }
+        com.fengkao.timetable.ui.theme.ThemePreference.mode = syncedMode
+        val oldCustom = _state.value.settings.customBackdropPath
+        if (oldCustom.isNotBlank()) {
+            com.fengkao.timetable.ui.theme.ThemePreference.customBackdropPath = ""
+        }
+        _state.update {
+            it.copy(
+                settings = it.settings.copy(
+                    backdropTheme = theme.stored,
+                    themeMode = syncedMode.stored,
+                    customBackdropPath = "",
+                )
+            )
+        }
+        viewModelScope.launch {
+            container.settings.setBackdropTheme(theme.stored)
+            container.settings.setThemeMode(syncedMode.stored)
+            if (oldCustom.isNotBlank()) {
+                container.settings.setCustomBackdropPath("")
+                withContext(Dispatchers.IO) { runCatching { java.io.File(oldCustom).delete() } }
+            }
+        }
+    }
+
+    /** 将用户从相册挑选的图片压缩复制到应用私有目录，设为自定义全局背景 */
+    fun setCustomBackdropImage(uri: android.net.Uri, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val savedPath = withContext(Dispatchers.IO) {
+                importCustomBackdrop(getApplication(), uri)
+            }
+            if (savedPath == null) {
+                onResult(false)
+                return@launch
+            }
+            val oldPath = _state.value.settings.customBackdropPath
+            com.fengkao.timetable.ui.theme.ThemePreference.customBackdropPath = savedPath
+            com.fengkao.timetable.ui.theme.ThemePreference.mode = ThemeMode.System
+            _state.update { it.copy(settings = it.settings.copy(customBackdropPath = savedPath, themeMode = ThemeMode.System.stored)) }
+            container.settings.setCustomBackdropPath(savedPath)
+            container.settings.setThemeMode(ThemeMode.System.stored)
+            if (oldPath.isNotBlank() && oldPath != savedPath) {
+                withContext(Dispatchers.IO) { runCatching { java.io.File(oldPath).delete() } }
+            }
+            onResult(true)
+        }
+    }
+
+    /** 清除自定义背景图片，恢复使用当前主题背景 */
+    fun clearCustomBackdropImage() {
+        val oldPath = _state.value.settings.customBackdropPath
+        val storedBackdrop = _state.value.settings.backdropTheme
+        val restoredMode = if (BackdropTheme.isAuto(storedBackdrop)) {
+            ThemeMode.System
+        } else {
+            val manual = BackdropTheme.of(storedBackdrop)
+            if (!manual.adaptivePolarity) {
+                if (manual.defaultDark) ThemeMode.Dark else ThemeMode.Light
+            } else {
+                ThemeMode.System
+            }
+        }
+        com.fengkao.timetable.ui.theme.ThemePreference.customBackdropPath = ""
+        com.fengkao.timetable.ui.theme.ThemePreference.mode = restoredMode
+        _state.update {
+            it.copy(settings = it.settings.copy(customBackdropPath = "", themeMode = restoredMode.stored))
+        }
+        viewModelScope.launch {
+            container.settings.setCustomBackdropPath("")
+            container.settings.setThemeMode(restoredMode.stored)
+            if (oldPath.isNotBlank()) {
+                withContext(Dispatchers.IO) { runCatching { java.io.File(oldPath).delete() } }
+            }
+        }
+    }
+
+    private fun importCustomBackdrop(context: android.content.Context, uri: android.net.Uri): String? = runCatching {
+        val resolver = context.contentResolver
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+        val maxEdge = 2160
+        var sample = 1
+        while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) >= maxEdge) {
+            sample *= 2
+        }
+        val decoded = resolver.openInputStream(uri)?.use {
+            android.graphics.BitmapFactory.decodeStream(
+                it,
+                null,
+                android.graphics.BitmapFactory.Options().apply { inSampleSize = sample },
+            )
+        } ?: return@runCatching null
+        val oriented = applyExifOrientation(resolver, uri, decoded)
+        val dir = java.io.File(context.filesDir, "backdrop").apply { mkdirs() }
+        val target = java.io.File(dir, "bg_${System.currentTimeMillis()}.jpg")
+        val ok = target.outputStream().use { out ->
+            oriented.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+        }
+        if (oriented !== decoded) oriented.recycle()
+        decoded.recycle()
+        if (!ok || !target.exists() || target.length() <= 0L) {
+            runCatching { target.delete() }
+            return@runCatching null
+        }
+        target.absolutePath
+    }.getOrNull()
+
+    private fun applyExifOrientation(
+        resolver: android.content.ContentResolver,
+        uri: android.net.Uri,
+        src: android.graphics.Bitmap,
+    ): android.graphics.Bitmap {
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                android.media.ExifInterface(input).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL,
+                )
+            }
+        }.getOrNull() ?: android.media.ExifInterface.ORIENTATION_NORMAL
+        val matrix = android.graphics.Matrix()
+        when (orientation) {
+            android.media.ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+            android.media.ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+            android.media.ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+            android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+            android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+            android.media.ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.postRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            android.media.ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.postRotate(270f)
+                matrix.postScale(-1f, 1f)
+            }
+            else -> return src
+        }
+        return runCatching {
+            android.graphics.Bitmap.createBitmap(src, 0, 0, src.width, src.height, matrix, true)
+        }.getOrDefault(src)
+    }
+
+    fun setKyotoDigits(enabled: Boolean) {
+        com.fengkao.timetable.ui.theme.ThemePreference.textureOverlay = enabled
+        _state.update { it.copy(settings = it.settings.copy(kyotoDigits = enabled)) }
+        viewModelScope.launch { container.settings.setKyotoDigits(enabled) }
+    }
+
+    fun setFontStyle(style: com.fengkao.timetable.ui.theme.AppFontStyle) {
+        com.fengkao.timetable.ui.theme.ThemePreference.fontStyle = style
+        _state.update { it.copy(settings = it.settings.copy(fontStyle = style.stored)) }
+        viewModelScope.launch {
+            container.settings.setFontStyle(style.stored)
+            com.fengkao.timetable.widget.WidgetUpdater.requestUpdateAll(getApplication())
+        }
     }
 
     fun setBaseUrl(value: String) {
@@ -479,12 +767,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 统计页：设置课程标签（类型/学分/硬核） */
     fun setCourseMeta(fullName: String, meta: com.fengkao.timetable.data.model.CourseMeta) = viewModelScope.launch {
         container.settings.setCourseMeta(fullName, meta)
-        reloadSettings()
-    }
-
-    /** 统计页：设置总学费（元） */
-    fun setTuitionFee(fee: Int) = viewModelScope.launch {
-        container.settings.setTuitionFee(fee)
         reloadSettings()
     }
 

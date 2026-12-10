@@ -32,10 +32,12 @@ class ServiceWidgetStore(context: Context) {
     fun status(id: Int, value: String) { prefs.edit().putString("status_$id", value.take(80)).apply() }
 }
 
-/** An old stop/check click must never turn into an open-valve request. */
+/** An old stop/check click must never turn into an open-valve request.
+ *  Opening is allowed even if a previous user left the meter running (auto-settle + open in one tap),
+ *  while still blocking a stale START against the current user's own active valve. */
 internal fun widgetOperationAllowed(operation: WidgetOperation, active: Boolean, owner: Boolean, unknown: Boolean): Boolean =
     when (operation) {
-        WidgetOperation.START -> !active && !unknown
+        WidgetOperation.START -> !(active && owner) && !unknown
         WidgetOperation.STOP -> active && owner && !unknown
         WidgetOperation.CHECK -> true
     }

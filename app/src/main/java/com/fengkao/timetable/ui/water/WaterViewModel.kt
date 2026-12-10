@@ -40,18 +40,34 @@ data class WaterUiState(
 class WaterViewModel(application: Application) : AndroidViewModel(application) {
     private val api = WaterApi()
     private val store = WaterStore(application)
-    private var token = store.token()
+    private var token = ""
     private var captchaKey = ""
     private var smsPhone = ""
-    private val _state = MutableStateFlow(WaterUiState(
-        loggedIn = token.isNotBlank(), configured = api.configured, phone = store.phone(),
-        devices = store.devices(), selectedId = store.selectedId(),
-    ))
+    private val _state = MutableStateFlow(WaterUiState(configured = api.configured))
     val state = _state.asStateFlow()
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedToken = store.token()
+            val savedPhone = store.phone()
+            val savedDevices = store.devices()
+            val savedSelected = store.selectedId()
+            token = savedToken
+            _state.update {
+                if (it.busy) it else it.copy(
+                    loggedIn = savedToken.isNotBlank(),
+                    phone = it.phone.ifBlank { savedPhone },
+                    devices = savedDevices,
+                    selectedId = savedSelected,
+                )
+            }
+        }
+    }
 
     private companion object {
         /** 钱包支付失败、可改走支付宝免密的业务码：-82 需要支付、-88 未签约代扣、-20 未绑定一卡通。 */
         val PAYMENT_FALLBACK_CODES = setOf(-82, -88, -20)
+        val VALID_DEVICE_ID_REGEX = Regex("[A-Za-z0-9][A-Za-z0-9_-]{5,63}")
     }
 
     /** 仅移除喝水凭据，保留同一账户的默认设备，不影响其他服务。 */
@@ -64,7 +80,16 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun enter() { if (token.isNotBlank()) refresh() }
+    fun enter() {
+        val stored = store.token()
+        token = stored
+        if (stored.isBlank()) {
+            _state.update { it.copy(loggedIn = false) }
+        } else {
+            _state.update { it.copy(loggedIn = true, phone = store.phone(), devices = store.devices(), selectedId = store.selectedId()) }
+            refresh()
+        }
+    }
     fun phone(value: String) {
         captchaKey = ""
         smsPhone = ""
@@ -76,9 +101,12 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun runAction(action: suspend () -> Unit) {
         if (_state.value.busy) return
-        if (!com.fengkao.timetable.widget.ServiceOperationGate.water.tryLock()) return message("饮水操作正在进行，请稍后再试")
-        _state.update { it.copy(busy = true, message = null, error = false) }
         viewModelScope.launch {
+            if (!com.fengkao.timetable.widget.ServiceOperationGate.water.tryLock()) {
+                message("饮水操作正在进行，请稍后再试")
+                return@launch
+            }
+            _state.update { it.copy(busy = true, message = null, error = false) }
             try { action() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
@@ -156,7 +184,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun bind(raw: String, fromScan: Boolean = false) {
         val parsed = DeviceIdParser.normalize(raw)
-        if (!Regex("[A-Za-z0-9][A-Za-z0-9_-]{5,63}").matches(parsed) || !parsed.any(Char::isDigit)) return message("未识别到有效设备编号，请扫描饮水机二维码")
+        if (!VALID_DEVICE_ID_REGEX.matches(parsed) || !parsed.any(Char::isDigit)) return message("未识别到有效设备编号，请扫描饮水机二维码")
         if (token.isBlank()) return message("请先登录喝水账户")
         runAction {
             // 扫码结果多是流水号，先向服务端换取真实设备 ID 再收藏；手动输入已是设备编号，不再多请求一次。
@@ -178,10 +206,15 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             if (currentToken.isBlank() || phone != store.phone()) throw java.io.IOException("饮水账户已退出，请重新登录并绑定")
             val device = store.devices().firstOrNull { it.id == id } ?: throw java.io.IOException("组件设备已移除，请重新绑定")
             if (store.controlCooldownRemaining() > 0) throw java.io.IOException("刚发送过启动请求，请先确认设备状态")
-            // 状态预检只用于给出更准确的提示；读取失败不阻止启动请求。
-            val status = withContext(Dispatchers.IO) { runCatching { api.status(currentToken, device.id) }.getOrNull() }
+            // 状态预检只用于给出更准确的提示；会话过期立即上抛，普通网络错误不阻止启动请求。
+            val status = withContext(Dispatchers.IO) {
+                try { api.status(currentToken, device.id) }
+                catch (e: WaterSessionExpired) { throw e }
+                catch (_: Exception) { null }
+            }
             if (status?.offline == true) throw java.io.IOException("设备当前不在线，请稍后再试")
             if (status?.disabled == true) throw java.io.IOException("设备已被禁用，请联系管理员")
+            if (status != null && !status.available) throw java.io.IOException("设备正在使用中，请稍后再试")
             // Persist before sending: timeouts and repeated widget taps cannot resend immediately.
             store.markControlAttempt()
             try { withContext(Dispatchers.IO) { api.start(currentToken, device.id, ptype = 91) } }

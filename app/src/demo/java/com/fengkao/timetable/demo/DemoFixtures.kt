@@ -29,7 +29,7 @@ object DemoFixtures {
         name = name,
         place = place,
         teacher = teacher,
-        campus = "梧州学院 · 北校区",
+        campus = "梧州学院 北校区",
         dayOfWeek = day,
         startPeriod = first,
         endPeriod = last,
@@ -69,12 +69,18 @@ object DemoFixtures {
         val hour = 3_600_000L
         val day = 24 * hour
         fun ago(millis: Long) = now - millis
+        val today = LocalDate.now(java.time.ZoneId.of("Asia/Shanghai"))
+        val d1 = today.plusDays(1)
+        val d2 = today.plusDays(2)
+        val d5 = today.plusDays(5)
+        val d7 = today.plusDays(7)
+        val examMd = "%02d-%02d".format(d7.monthValue, d7.dayOfMonth)
 
         return listOf(
             XuexitongNotice(
                 id = "n901", title = "《数据结构》第4章作业已发布",
                 content = "课程名称：数据结构\n作业名称：第4章 树与二叉树\n" +
-                    "开始时间：2026-10-20 08:00\n截止时间：2026-10-27 23:55\n" +
+                    "开始时间：${today.minusDays(4)} 08:00\n截止时间：$d2 23:55\n" +
                     "请同学们按时完成并提交。",
                 sender = "韦国强", timeText = "4天前", timeMillis = ago(4 * day),
                 serverUnread = false, category = NoticeCategory.HOMEWORK,
@@ -84,7 +90,7 @@ object DemoFixtures {
             XuexitongNotice(
                 id = "n902", title = "作业提交提醒",
                 content = "课程名称：数据结构\n作业名称：第4章 树与二叉树\n" +
-                    "还有 72 小时 5 分 就要结束，请尽快完成。\n你的作业仍未提交",
+                    "还有 48 小时 5 分 就要结束，请尽快完成。\n你的作业仍未提交",
                 sender = "学习通知", timeText = "昨天 09:12", timeMillis = ago(day + 5 * hour),
                 serverUnread = false, category = NoticeCategory.HOMEWORK,
                 attachmentName = "第4章 树与二叉树", attachmentKind = "work",
@@ -93,7 +99,7 @@ object DemoFixtures {
             XuexitongNotice(
                 id = "n903", title = "大学英语（三）：Unit 5 写作任务",
                 content = "课程名称：大学英语（三）\n作业名称：Unit 5 Writing Task\n" +
-                    "截止时间：2026-10-26 22:00\n字数不少于 200 词，请用英文完成。",
+                    "截止时间：$d1 22:00\n字数不少于 200 词，请用英文完成。",
                 sender = "黄晓梅", timeText = "今天 08:40", timeMillis = ago(6 * hour),
                 serverUnread = true, category = NoticeCategory.HOMEWORK,
                 attachmentName = "Unit 5 Writing Task", attachmentKind = "work",
@@ -102,7 +108,7 @@ object DemoFixtures {
             XuexitongNotice(
                 id = "n904", title = "大学物理（下）期中测验",
                 content = "课程名称：大学物理（下）\n考试名称：期中测验\n" +
-                    "考试时间：11-05 19:00 至 11-05 21:00\n考试地点：明理楼 B-207",
+                    "考试时间：$examMd 19:00 至 $examMd 21:00\n考试地点：明理楼 B-207",
                 sender = "蒙志远", timeText = "2天前", timeMillis = ago(2 * day),
                 serverUnread = false, category = NoticeCategory.HOMEWORK,
                 attachmentName = "期中测验", attachmentKind = "exam",
@@ -152,7 +158,7 @@ object DemoFixtures {
             XuexitongNotice(
                 id = "n911", title = "《程序设计基础实验》实验报告 3",
                 content = "课程名称：程序设计基础实验\n作业名称：实验报告 3 循环结构\n" +
-                    "截止时间：2026-11-01 18:00\n提交实验代码与运行截图。",
+                    "截止时间：$d5 18:00\n提交实验代码与运行截图。",
                 sender = "韦国强", timeText = "3天前", timeMillis = ago(3 * day),
                 serverUnread = false, category = NoticeCategory.HOMEWORK,
                 attachmentName = "实验报告 3 循环结构", attachmentKind = "work",

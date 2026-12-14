@@ -378,9 +378,11 @@ private fun ScheduleTimeAxis(
             .padding(end = 4.dp)
     ) {
         for (p in 1..maxPeriod) {
+            val pt = periodTimes.getOrNull(p - 1)
             TimeAxisCell(
                 period = p,
-                startText = periodTimes.getOrNull(p - 1)?.startText() ?: " ",
+                startText = pt?.startText() ?: " ",
+                endText = pt?.endText() ?: " ",
                 isLightProvider = {
                     val approxScrollPx = scrollBucket * 24f
                     val rowCenterY = gridTopPx + (p - 0.5f) * rowHeightPx - approxScrollPx
@@ -396,6 +398,7 @@ private fun ScheduleTimeAxis(
 private fun TimeAxisCell(
     period: Int,
     startText: String,
+    endText: String,
     isLightProvider: () -> Boolean,
     fractionY: Float,
 ) {
@@ -426,9 +429,17 @@ private fun TimeAxisCell(
             Text(
                 startText,
                 fontSize = 10.sp,
-                lineHeight = 12.sp,
-                fontWeight = FontWeight.Medium,
+                lineHeight = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
                 color = axisInk.secondary,
+                style = styleSecondary,
+            )
+            Text(
+                endText,
+                fontSize = 10.sp,
+                lineHeight = 11.5.sp,
+                fontWeight = FontWeight.Normal,
+                color = axisInk.secondary.copy(alpha = 0.72f),
                 style = styleSecondary,
             )
         }

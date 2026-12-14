@@ -3,6 +3,7 @@ package com.fengkao.timetable.data.water
 import com.fengkao.timetable.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -48,24 +49,26 @@ class WaterApi(
     }
 
     private fun json(path: String, token: String = "", body: JSONObject? = null, app: Boolean = true): JSONObject {
-        client.newCall(request(path, token, body, app)).execute().use { response ->
-            if (response.code == 401) throw WaterSessionExpired()
-            if (!response.isSuccessful) throw IOException("服务暂时不可用（${response.code}）")
-            val result = JSONObject(response.body?.string() ?: throw IOException("服务返回为空"))
-            val code = result.optInt("code", Int.MIN_VALUE)
-            if (code == -99) throw WaterSessionExpired()
-            if (code == -21) throw WaterSessionExpired("设备登录未被接受，请重新登录")
-            if (code != 0) throw WaterApiException(when (code) {
-                -88 -> "请先在慧生活798完成代扣签约"
-                -87 -> "代扣签约已过期，请在慧生活798重新签约"
-                -52 -> "账户欠费，请充值后使用"
-                -20 -> "请先在慧生活798绑定一卡通账户"
-                -19 -> "设备准备中，请稍后再试"
-                -82 -> "请先在慧生活798完成支付"
-                else -> result.optString("msg").ifBlank { "请求失败（$code）" }
-            }, code)
-            return result
-        }
+        return client.newCall(request(path, token, body, app)).execute().use { parse(it) }
+    }
+
+    private fun parse(response: Response): JSONObject {
+        if (response.code == 401) throw WaterSessionExpired()
+        if (!response.isSuccessful) throw IOException("服务暂时不可用（${response.code}）")
+        val result = JSONObject(response.body?.string() ?: throw IOException("服务返回为空"))
+        val code = result.optInt("code", Int.MIN_VALUE)
+        if (code == -99) throw WaterSessionExpired()
+        if (code == -21) throw WaterSessionExpired("设备登录未被接受，请重新登录")
+        if (code != 0) throw WaterApiException(when (code) {
+            -88 -> "请先在慧生活798完成代扣签约"
+            -87 -> "代扣签约已过期，请在慧生活798重新签约"
+            -52 -> "账户欠费，请充值后使用"
+            -20 -> "请先在慧生活798绑定一卡通账户"
+            -19 -> "设备准备中，请稍后再试"
+            -82 -> "请先在慧生活798完成支付"
+            else -> result.optString("msg").ifBlank { "请求失败（$code）" }
+        }, code)
+        return result
     }
 
     fun captcha(key: String): ByteArray {
@@ -81,12 +84,20 @@ class WaterApi(
     }
 
     /**
-     * 登录需要查询参数 sign = md5("authCode=<短信码>&un=<手机号>" + 盐)；
-     * body 只带 authCode 与 un。带上 cid/openCode 或漏掉 sign 都会被判「请升级最新版应用」。
+     * 登录必须使用官方 iOS 客户端身份（不带 ApplicationType），
+     * sign = md5("authCode=<短信码>&un=<手机号>" + LOGIN_SALT)，body 只带 authCode 与 un。
+     * 老的 Android 身份或旧盐会让服务端在验证码校验通过后回「请升级最新版应用」。
      */
     fun login(phone: String, code: String): String {
-        val sign = md5("authCode=$code&un=$phone$SIGN_SALT")
-        return json("/acc/login?sign=$sign", body = JSONObject().put("authCode", code).put("un", phone))
+        val sign = md5("authCode=$code&un=$phone$LOGIN_SALT")
+        val body = JSONObject().put("authCode", code).put("un", phone)
+        val req = Request.Builder().url(gateway.trimEnd('/') + "/acc/login?sign=$sign")
+            .header("VersionCode", LOGIN_VERSION_CODE)
+            .header("User-Agent", LOGIN_USER_AGENT)
+            .header("Content-Type", "application/json")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        return client.newCall(req).execute().use { parse(it) }
             .optJSONObject("data")?.optJSONObject("al")?.optString("token")
             ?.takeIf { it.isNotBlank() && it != "null" } ?: throw IOException("登录未返回有效凭据，请重试")
     }
@@ -136,7 +147,12 @@ class WaterApi(
         const val VERSION_CODE = "3.1.9"
         const val USER_AGENT = "Android_ilife798_$VERSION_CODE"
 
-        /** App 渠道（ApplicationType 1,1）的登录签名盐。 */
-        private const val SIGN_SALT = "AbCdEfGhIjKlMnOpQrStUvWxYz12345"
+        /** 登录走官方 iOS 身份；服务端只对登录校验这套身份与固定盐。 */
+        private const val LOGIN_VERSION_CODE = "3.1.9"
+        private const val LOGIN_USER_AGENT =
+            "iLife798/3.1.9 (iPhone; iOS 17.0; Scale/3.00) iOS_ilife798_3.1.9"
+
+        /** 官方 iOS 3.1.9 客户端的登录签名盐。 */
+        private const val LOGIN_SALT = "aB3dF6hJ9kL2nP5rT8wY1eG4iM7oQ0v"
     }
 }

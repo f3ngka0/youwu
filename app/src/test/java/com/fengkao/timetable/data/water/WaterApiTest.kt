@@ -33,12 +33,14 @@ class WaterApiTest {
         reply("""{"code":0,"data":{"al":{"token":"device-token"}}}""")
         assertEquals("device-token", api.login("13800000000", "123456"))
         val req = server.takeRequest()
-        assertEquals("1,1", req.getHeader("ApplicationType"))
-        assertEquals(WaterApi.VERSION_CODE, req.getHeader("VersionCode"))
-        // 服务端校验 sign=md5("authCode=<code>&un=<phone>"+盐)；缺失或错盐会被判「请升级最新版应用」。
+        // 登录走官方 iOS 身份：不带 ApplicationType，签名为 iOS 盐。
+        assertNull(req.getHeader("ApplicationType"))
+        assertEquals("3.1.9", req.getHeader("VersionCode"))
+        assertEquals("iLife798/3.1.9 (iPhone; iOS 17.0; Scale/3.00) iOS_ilife798_3.1.9",
+            req.getHeader("User-Agent"))
         assertEquals(
             "md5:" + java.security.MessageDigest.getInstance("MD5")
-                .digest("authCode=123456&un=13800000000AbCdEfGhIjKlMnOpQrStUvWxYz12345".toByteArray())
+                .digest("authCode=123456&un=13800000000aB3dF6hJ9kL2nP5rT8wY1eG4iM7oQ0v".toByteArray())
                 .joinToString("") { "%02x".format(it) },
             "md5:" + req.requestUrl!!.queryParameter("sign"),
         )

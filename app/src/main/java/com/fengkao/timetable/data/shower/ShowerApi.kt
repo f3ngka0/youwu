@@ -12,10 +12,13 @@ import java.math.BigDecimal
 import com.fengkao.timetable.data.shower.ble.BleSignBuilder
 import com.fengkao.timetable.data.shower.ble.DeviceQueryState
 
+/** 官方客户端版本号。 */
+internal const val QZXY_CLIENT_VERSION = "6.5.31"
+
 data class ShowerAuth(val loginCode: String, val userId: String, val accountId: String, val projectId: String, val phone: String) {
     fun json() = JSONObject().put("loginCode", loginCode).put("userId", userId).put("accountId", accountId).put("projectId", projectId).put("phone", phone)
     fun fields() = mapOf("loginCode" to loginCode, "userId" to userId, "accountId" to accountId,
-        "projectId" to projectId, "telephone" to phone, "telPhone" to phone, "phoneSystem" to "android", "version" to "6.5.28")
+        "projectId" to projectId, "telephone" to phone, "telPhone" to phone, "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION)
     companion object {
         fun from(json: JSONObject) = ShowerAuth(json.getString("loginCode"), json.getString("userId"), json.getString("accountId"), json.getString("projectId"), json.getString("phone"))
     }
@@ -70,13 +73,16 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
             json
         }
     }
-    fun sendSms(phone: String) { call("/user/verification/code/get", mapOf("telephone" to phone, "secret" to smsSecret(phone), "typeId" to "3", "platform" to "1"), false) }
+    fun sendSms(phone: String) { call("/user/verification/code/get", mapOf("telephone" to phone, "secret" to smsSecret(phone),
+        "typeId" to "3", "platform" to "1", "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION), false) }
     fun login(phone: String, secret: String, sms: Boolean): ShowerAuth {
-        val fields = mapOf("telephone" to phone, "phoneSystem" to "android", "version" to "6.5.28", "type" to if (sms) "5" else "0") +
+        val fields = mapOf("telephone" to phone, "phoneSystem" to "android", "version" to QZXY_CLIENT_VERSION, "type" to if (sms) "5" else "0") +
             if (sms) mapOf("smsCode" to secret) else mapOf("password" to passwordHash(secret))
         val data = call(if (sms) "/user/registerAndLogin" else "/user/login", fields, true).getJSONObject("data")
         val account = data.getJSONObject("userAccount")
-        val auth = ShowerAuth(data.optString("loginCode"), data.optString("userId"), account.optString("accountId"), account.optString("projectId"), phone)
+        // 新版登录响应把会话密钥放在 v3LoginCode，旧字段保留以兼容部分学校。
+        val loginCode = data.optString("v3LoginCode").takeUnless { it.isBlank() || it == "null" } ?: data.optString("loginCode")
+        val auth = ShowerAuth(loginCode, data.optString("userId"), account.optString("accountId"), account.optString("projectId"), phone)
         require(listOf(auth.loginCode, auth.userId, auth.accountId, auth.projectId).all { it.isNotBlank() && it != "null" && it != "0" }) { "登录信息不完整，请先在趣智校园完成学校账户绑定" }
         return auth
     }
@@ -111,7 +117,7 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         require(device.deviceId > 0 && device.controlMac.matches(Regex("[0-9A-F]{12}"))) { "设备信息不完整，请重新绑定" }
         val signature = BleSignBuilder.signRateOrder(auth.loginCode, auth.phone, device.deviceId.toString(), "0", state.randomNumber)
             ?: throw IOException("蓝牙请求签名失败")
-        val data = call("/order/downRate/bluetooth/rateOrder", mapOf(
+        val data = call("/order/bluetooth/app/downRate/rateOrder", mapOf(
             "deviceId" to device.deviceId.toString(), "macAddress" to device.controlMac,
             "macType" to BleSignBuilder.macType(state.devType, state.a1),
             "bigTypeId" to device.bigTypeId.toString(), "smallTypeId" to device.smallTypeId.toString(),
@@ -123,13 +129,19 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
         return ShowerBleRate(raw, data.optString("consumeDate"),
             data.optString("orderNo").takeUnless { it == "null" }.orEmpty().ifBlank { data.optString("liquidOrderNo").takeUnless { it == "null" }.orEmpty() })
     }
-    fun bleUpload(auth: ShowerAuth, state: DeviceQueryState, payload: ByteArray): ShowerBleUpload {
+    fun bleUpload(auth: ShowerAuth, state: DeviceQueryState, payload: ByteArray, rawFrameText: String? = null): ShowerBleUpload {
         // SDK consumption bodies are at least 42 bytes; device errors are not billing data.
         if (payload.size < 42 || payload[0].toInt() and 0xFF != 0x80)
             throw IOException("设备返回的消费数据无效，请靠近设备后重试")
-        val xfData = com.fengkao.timetable.data.shower.ble.BleFrame.toHex(payload).lowercase()
+        // 新版 /order/bluetooth/app/upload/data 要求 xfData 为带 `#` 前缀的完整线上帧文本（不含 `\n`），
+        // 且上传值与参与签名的大小写必须一致。
+        val xfData = (rawFrameText?.takeIf { it.startsWith("#") }
+            ?: com.fengkao.timetable.data.shower.ble.BleFrame.frameTextForPayload(
+                com.fengkao.timetable.data.shower.ble.BleController.CMD_COLLECT,
+                payload
+            )).lowercase()
         val signature = BleSignBuilder.signUpload(auth.loginCode, auth.phone, xfData) ?: throw IOException("结算签名失败")
-        val data = call("/order/upload/bluetooth/data", mapOf(
+        val data = call("/order/bluetooth/app/upload/data", mapOf(
             "protocolType" to state.protocolType, "randomNumber" to state.randomNumber.lowercase(),
             "xfData" to xfData, "signature" to signature), true, auth, acceptedCodes = setOf(206, 209))
             .optJSONObject("data") ?: throw IOException("服务未返回结算数据")
@@ -138,7 +150,7 @@ class ShowerApi(private val baseUrl: String = "https://v3-api.china-qzxy.cn",
     fun bleFail(auth: ShowerAuth, consumeDate: String) {
         if (consumeDate.isBlank()) return
         val signature = BleSignBuilder.signFail(auth.loginCode, auth.phone, consumeDate) ?: return
-        call("/order/upload/bluetooth/fail", mapOf("consumeDate" to consumeDate, "signature" to signature), true, auth)
+        call("/order/bluetooth/muti/upload/fail", mapOf("consumeDate" to consumeDate, "signature" to signature), true, auth)
     }
     companion object {
         internal fun isSessionExpiredMessage(message: String): Boolean {

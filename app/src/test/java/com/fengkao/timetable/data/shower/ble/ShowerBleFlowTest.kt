@@ -37,6 +37,7 @@ class ShowerBleFlowTest {
         private val writeRateResult: Boolean = true,
     ) : ShowerBleTransport {
         val events = mutableListOf<String>()
+        var lastWriteBack: ByteArray? = null
         override val isBluetoothOn: Boolean = true
         override suspend fun connect(mac: String): BleConnectResult {
             events += "connect:$mac"
@@ -55,12 +56,14 @@ class ShowerBleFlowTest {
             events += "closeValve"
             return closeResult
         }
-        override suspend fun collect(): ByteArray? {
+        override suspend fun collect(): BleCollectedData? {
             events += "collect"
-            return ByteArray(48) { if (it == 0) 0x80.toByte() else 0x11 }
+            val payload = ByteArray(48) { if (it == 0) 0x80.toByte() else 0x11 }
+            return BleCollectedData(payload, BleFrame.frameTextForPayload(BleController.CMD_COLLECT, payload))
         }
         override suspend fun writeBack(data: ByteArray): Boolean {
             events += "writeBack"
+            lastWriteBack = data
             return writeBackResult
         }
     }
@@ -183,5 +186,37 @@ class ShowerBleFlowTest {
         val result = controller.open(device, auth, previous = previous) {}
         assertTrue(result is BleOpenResult.Opened)
         assertFalse((result as BleOpenResult.Opened).settledPrevious)
+    }
+
+    @Test fun settleAcceptsRawWireFrameClDataWithoutAes() = runBlocking {
+        val wireBack = BleFrame.cmdToWire(BleController.CMD_WRITE_BACK, byteArrayOf(0x01, 0x02, 0x03))
+        val wireClDataHex = BleFrame.toHex(wireBack).lowercase()
+        assertTrue(BleFrame.isWireFrame(wireBack))
+
+        val transport = FakeTransport(
+            ArrayDeque(
+                listOf(
+                    DeviceQueryState("", "AAAA", state = 3, devType = 0, a1 = 1),
+                    DeviceQueryState("", "BBBB", state = 0, devType = 0, a1 = 1),
+                )
+            )
+        )
+        var capturedRawText: String? = null
+        val controller = ShowerBleController(
+            ble = transport,
+            fetchRate = { _, _, _ -> ShowerBleRate(BleFrame.cmdToWire(BleController.CMD_RATE, byteArrayOf(0x01)), "20261214", "ORD-WIRE") },
+            uploadBill = { _, _, collected ->
+                capturedRawText = collected.rawFrameText
+                ShowerBleUpload(wireClDataHex)
+            },
+            reportFail = { _, _ -> },
+            nowMs = { 15_000L },
+            pauseMs = {},
+        )
+
+        val result = controller.open(device, auth, previous = null) {}
+        assertTrue(result is BleOpenResult.Opened)
+        assertTrue(capturedRawText?.startsWith("#6000") == true)
+        assertArrayEquals(wireBack, transport.lastWriteBack)
     }
 }

@@ -342,14 +342,13 @@ private fun ShowerContent(
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = switchEnabled) {
+                            .clickable {
                                 showAccountSheet = false
-                                model.beginSecondLogin()
-                                secondLoginOpen = true
+                                model.logout()
                             }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                     ) {
-                        Text("添加第二个开水账户", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = InkDark)
+                        Text("退出当前账户", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = InkMid)
                     }
                 }
             }

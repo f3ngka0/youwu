@@ -28,26 +28,51 @@ class ShowerApiTest {
         assertArrayEquals(byteArrayOf(0x80.toByte(), 0x21, 0), result.data)
         assertEquals("202610071234", result.consumeDate)
         val request = server.takeRequest()
-        assertEquals("/order/downRate/bluetooth/rateOrder", request.path)
+        assertEquals("/order/bluetooth/app/downRate/rateOrder", request.path)
         val body = fields(request.body.readUtf8())
         assertEquals("AABBCCDDEEFF", body["macAddress"])
         assertEquals("a1b2c3d4", body["randomNumber"])
         assertEquals("2001", body["macType"])
-        assertEquals("fbfc09eda7024f753917e058194626be", body["signature"])
+        assertEquals("4533c63501198c2b8f32885350b29a7a", body["signature"])
     }
 
-    @Test fun bluetoothUploadUsesMatchingLowercasePayloadAndSignature() {
+    @Test fun bluetoothUploadUsesFullWireFrameAndMatchingSignature() {
         reply("""{"success":false,"errorCode":206,"data":{"clData":"abc"}}""")
         val state = com.fengkao.timetable.data.shower.ble.DeviceQueryState("20", "A1B2C3D4", 3, 0x20, 0x01)
         val payload = ByteArray(42).apply { this[0] = 0x80.toByte(); this[1] = 0xAB.toByte(); this[2] = 0xCD.toByte() }
-        val expectedHex = "80abcd" + "00".repeat(39)
+        val expectedXfData = com.fengkao.timetable.data.shower.ble.BleFrame.frameTextForPayload(
+            com.fengkao.timetable.data.shower.ble.BleController.CMD_COLLECT,
+            payload,
+        )
         assertEquals("abc", api.bleUpload(auth, state, payload).clData)
         val request = server.takeRequest()
-        assertEquals("/order/upload/bluetooth/data", request.path)
+        assertEquals("/order/bluetooth/app/upload/data", request.path)
         val body = fields(request.body.readUtf8())
-        assertEquals(expectedHex, body["xfData"])
+        assertTrue(expectedXfData.startsWith("#6000"))
+        assertEquals(expectedXfData, body["xfData"])
         assertEquals("a1b2c3d4", body["randomNumber"])
-        assertEquals(com.fengkao.timetable.data.shower.ble.BleSignBuilder.signUpload(auth.loginCode, auth.phone, expectedHex), body["signature"])
+        assertEquals(com.fengkao.timetable.data.shower.ble.BleSignBuilder.signUpload(auth.loginCode, auth.phone, expectedXfData), body["signature"])
+    }
+
+    @Test fun bluetoothUploadPrefersRawWireFrameTextLowercased() {
+        reply("""{"success":true,"data":{"clData":"233630"}}""")
+        val state = com.fengkao.timetable.data.shower.ble.DeviceQueryState("", "A1B2", 3, 0, 1)
+        val payload = ByteArray(42).apply { this[0] = 0x80.toByte() }
+        val rawUpper = "#60002D80FB00" + "80" + "00".repeat(41) + "AA16"
+        assertEquals("233630", api.bleUpload(auth, state, payload, rawFrameText = rawUpper).clData)
+        val body = fields(server.takeRequest().body.readUtf8())
+        assertEquals(rawUpper.lowercase(), body["xfData"])
+        assertEquals(com.fengkao.timetable.data.shower.ble.BleSignBuilder.signUpload(auth.loginCode, auth.phone, rawUpper.lowercase()), body["signature"])
+    }
+
+    @Test fun bluetoothFailUsesUpdatedEndpointAndSignature() {
+        reply("""{"success":true,"data":null}""")
+        api.bleFail(auth, "20261214231835")
+        val request = server.takeRequest()
+        assertEquals("/order/bluetooth/muti/upload/fail", request.path)
+        val body = fields(request.body.readUtf8())
+        assertEquals("20261214231835", body["consumeDate"])
+        assertEquals("e27c6259192c63a7927f5a938b71e838", body["signature"])
     }
     @Test fun invalidConsumptionResponsesNeverReachBillingEndpoint() {
         val state = com.fengkao.timetable.data.shower.ble.DeviceQueryState("", "0000", 3, 0, 1)
@@ -111,7 +136,7 @@ class ShowerApiTest {
         assertEquals("/user/login", request.path)
         val body = fields(request.body.readUtf8())
         assertEquals("4BC85B3E44", body["password"])
-        assertEquals("6.5.28", body["version"])
+        assertEquals("6.5.31", body["version"])
         assertEquals("0", body["type"])
     }
     @Test(expected = IllegalArgumentException::class) fun incompleteAccountCannotBeSaved() {

@@ -64,6 +64,9 @@ sealed interface BleInspection {
     data class Pending(val message: String) : BleInspection
 }
 
+/** 采集到的消费数据：载荷用于本地校验，原始线上帧文本（`#...`）用于新版结算接口上传。 */
+data class BleCollectedData(val payload: ByteArray, val rawFrameText: String? = null)
+
 internal interface ShowerBleTransport {
     val isBluetoothOn: Boolean
     suspend fun connect(mac: String): BleConnectResult
@@ -71,7 +74,7 @@ internal interface ShowerBleTransport {
     suspend fun query(timeoutMs: Long = BleController.DEFAULT_TIMEOUT_MS): DeviceQueryState?
     suspend fun writeRate(downData: ByteArray): Boolean
     suspend fun closeValve(): Boolean
-    suspend fun collect(): ByteArray?
+    suspend fun collect(): BleCollectedData?
     suspend fun writeBack(data: ByteArray): Boolean
 }
 
@@ -83,7 +86,7 @@ private class AndroidBleTransport(context: Context) : ShowerBleTransport {
     override suspend fun query(timeoutMs: Long): DeviceQueryState? = ble.query(timeoutMs)
     override suspend fun writeRate(downData: ByteArray): Boolean = ble.writeRate(downData)
     override suspend fun closeValve(): Boolean = ble.closeValve()
-    override suspend fun collect(): ByteArray? = ble.collect()
+    override suspend fun collect(): BleCollectedData? = ble.collect()
     override suspend fun writeBack(data: ByteArray): Boolean = ble.writeBack(data)
 }
 
@@ -91,7 +94,7 @@ private class AndroidBleTransport(context: Context) : ShowerBleTransport {
 class ShowerBleController internal constructor(
     private val ble: ShowerBleTransport,
     private val fetchRate: suspend (ShowerAuth, ShowerDevice, DeviceQueryState) -> com.fengkao.timetable.data.shower.ShowerBleRate,
-    private val uploadBill: suspend (ShowerAuth, DeviceQueryState, ByteArray) -> com.fengkao.timetable.data.shower.ShowerBleUpload,
+    private val uploadBill: suspend (ShowerAuth, DeviceQueryState, BleCollectedData) -> com.fengkao.timetable.data.shower.ShowerBleUpload,
     private val reportFail: suspend (ShowerAuth, String) -> Unit,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val pauseMs: suspend (Long) -> Unit = { delay(it) },
@@ -99,7 +102,9 @@ class ShowerBleController internal constructor(
     constructor(context: Context, api: ShowerApi) : this(
         ble = AndroidBleTransport(context),
         fetchRate = { auth, device, state -> withContext(Dispatchers.IO) { api.bleRate(auth, device, state) } },
-        uploadBill = { auth, state, payload -> withContext(Dispatchers.IO) { api.bleUpload(auth, state, payload) } },
+        uploadBill = { auth, state, collected ->
+            withContext(Dispatchers.IO) { api.bleUpload(auth, state, collected.payload, collected.rawFrameText) }
+        },
         reportFail = { auth, consumeDate -> withContext(Dispatchers.IO) { api.bleFail(auth, consumeDate) } },
     )
 
@@ -237,13 +242,18 @@ class ShowerBleController internal constructor(
     }
 
     private suspend fun settle(state: DeviceQueryState, auth: ShowerAuth): String? {
-        val payload = ble.collect()?.takeIf { it.isNotEmpty() } ?: return "未能读取设备消费数据"
-        val upload = try { uploadBill(auth, state, payload) }
+        val collected = ble.collect()?.takeIf { it.payload.isNotEmpty() } ?: return "未能读取设备消费数据"
+        val upload = try { uploadBill(auth, state, collected) }
             catch (e: CancellationException) { throw e }
             catch (e: ShowerSessionExpired) { throw e }
             catch (e: Exception) { return e.message ?: "结算上传失败" }
-        val plain = KlcxkjCrypto.decryptByAes(upload.clData)
-        val back = plain?.substringAfter('-', "")?.let(BleFrame::fromHex)?.takeIf { it.isNotEmpty() }
+        // 新版 /order/bluetooth/app/upload/data 直接返回完整线上帧 HEX（与 downData 同格式）；
+        // 若不是线上帧，再按旧版 AES Base64 (`<前缀>-<dataHex>`) 兼容解密。
+        val back = BleFrame.fromHex(upload.clData)?.takeIf(BleFrame::isWireFrame)
+            ?: KlcxkjCrypto.decryptByAes(upload.clData)
+                ?.substringAfter('-', "")
+                ?.let(BleFrame::fromHex)
+                ?.takeIf { it.isNotEmpty() }
             ?: return "结算已上传，但写回数据无效，请重试"
         return if (ble.writeBack(back)) null else "结算已上传，但设备写回失败，请重试"
     }

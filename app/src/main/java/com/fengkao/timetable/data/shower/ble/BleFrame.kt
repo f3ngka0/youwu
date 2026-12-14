@@ -132,6 +132,33 @@ object BleFrame {
     /** 帧里的命令字 */
     fun cmdOf(frame: ByteArray): Int = frame[4].toInt() and 0xFF
 
+    /** 判断字节串是否已是完整的线上帧（`#` + 有效 HEX 帧 + `\n`）。 */
+    fun isWireFrame(bytes: ByteArray): Boolean =
+        bytes.size >= 18 &&
+            (bytes.first().toInt() and 0xFF) == WIRE_START &&
+            (bytes.last().toInt() and 0xFF) == WIRE_END &&
+            parseWire(bytes) != null
+
+    /**
+     * 提取官方 `AnalyTools.c` 格式的帧文本：保留开头 `#` 与完整帧 HEX，仅去掉末尾 `\r`/`\n`。
+     * 供新版 `/order/bluetooth/app/upload/data` 作为 `xfData` 上传。
+     */
+    fun wireFrameText(wire: ByteArray): String? {
+        if (wire.isEmpty() || (wire.last().toInt() and 0xFF) != WIRE_END) return null
+        var end = wire.size - 1
+        while (end > 0 && (wire[end - 1].toInt() and 0xFF == 0x0D)) end--
+        var start = -1
+        for (i in 0 until end) {
+            if ((wire[i].toInt() and 0xFF) == WIRE_START) start = i
+        }
+        if (start < 0 || end - start < 17) return null
+        return String(wire, start, end - start, Charsets.US_ASCII)
+    }
+
+    /** 由载荷重新构造 `#` 开头的完整小写帧文本（用于无原始线上帧的场景或单元测试）。 */
+    fun frameTextForPayload(cmd: Int, payload: ByteArray): String =
+        "#" + toHex(build(cmd, payload)).lowercase()
+
     // ── hex 工具 ──
 
     private const val HEX = "0123456789ABCDEF"

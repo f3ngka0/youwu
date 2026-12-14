@@ -10,12 +10,14 @@ import java.security.MessageDigest
  *
  * ```
  * 内层 = MD5( raw + "&key=" + sessionKey )
- * 签名 = MD5( 内层 + "&key=sign-kailu-855c74a88b8b494187c99b08b8c9a744" )
+ * 签名 = MD5( 内层 + "&key=sign-quzhi-d773120e929945b0d1c111e2d6bcf4c3" )
  * ```
  *
- * - `raw` 是按 key 升序拼好的键值串（见 [com.hualala.linyu.data.BleSignBuilder]）
- * - `sessionKey` 是服务端下发的 `loginCode`
- * - 外层那串是**固定常量**
+ * - `raw` 是按 key 升序拼好的键值串（见 [BleSignBuilder]）
+ * - `sessionKey` 是服务端下发的 `loginCode`（v3 接口对应 `v3LoginCode`）
+ * - 外层固定常量来自趣智校园 6.5.31 `libklcxkjencry.so` 的 `JniUtils.signParams1`
+ *   （旧版 `sign-kailu-855c...` 随旧蓝牙接口一起失效，新版蓝牙接口 `/order/bluetooth/app/...`
+ *   与 `/order/bluetooth/muti/upload/fail` 均使用 `signParams1`）。
  *
  * ## 这个算法是怎么来的
  *
@@ -40,11 +42,11 @@ import java.security.MessageDigest
 object KlcxkjSigner {
 
     /**
-     * 外层固定密钥。
+     * 外层固定密钥（对应官方 6.5.31 `JniUtils.signParams1`）。
      *
      * 注意它自带 `&key=` 前缀——这不是笔误，是算法的一部分。
      */
-    private const val OUTER_KEY = "&key=sign-kailu-855c74a88b8b494187c99b08b8c9a744"
+    private const val OUTER_KEY = "&key=sign-quzhi-d773120e929945b0d1c111e2d6bcf4c3"
 
     /**
      * 计算签名。

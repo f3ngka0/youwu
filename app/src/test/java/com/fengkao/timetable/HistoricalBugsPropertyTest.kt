@@ -244,7 +244,9 @@ class HistoricalBugsPropertyTest {
                 override suspend fun query(timeoutMs: Long) = queue.removeFirstOrNull()
                 override suspend fun writeRate(downData: ByteArray) = true
                 override suspend fun closeValve() = true
-                override suspend fun collect() = ByteArray(42).apply { this[0] = 0x80.toByte() }
+                override suspend fun collect() = com.fengkao.timetable.data.shower.ble.BleCollectedData(
+                    ByteArray(42).apply { this[0] = 0x80.toByte() }
+                )
                 override suspend fun writeBack(data: ByteArray) = true
             }
             val controller = ShowerBleController(
@@ -276,7 +278,7 @@ class HistoricalBugsPropertyTest {
                 override suspend fun query(timeoutMs: Long) = closeQueue.removeFirstOrNull()
                 override suspend fun writeRate(downData: ByteArray) = true
                 override suspend fun closeValve() = true
-                override suspend fun collect(): ByteArray? = null
+                override suspend fun collect(): com.fengkao.timetable.data.shower.ble.BleCollectedData? = null
                 override suspend fun writeBack(data: ByteArray) = true
             },
             fetchRate = { _, _, _ -> ShowerBleRate(byteArrayOf(0x01), "d", "o") },

@@ -81,6 +81,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun enter() {
+        if (_state.value.busy) return
         val stored = store.token()
         token = stored
         if (stored.isBlank()) {
@@ -206,15 +207,7 @@ class WaterViewModel(application: Application) : AndroidViewModel(application) {
             if (currentToken.isBlank() || phone != store.phone()) throw java.io.IOException("饮水账户已退出，请重新登录并绑定")
             val device = store.devices().firstOrNull { it.id == id } ?: throw java.io.IOException("组件设备已移除，请重新绑定")
             if (store.controlCooldownRemaining() > 0) throw java.io.IOException("刚发送过启动请求，请先确认设备状态")
-            // 状态预检只用于给出更准确的提示；会话过期立即上抛，普通网络错误不阻止启动请求。
-            val status = withContext(Dispatchers.IO) {
-                try { api.status(currentToken, device.id) }
-                catch (e: WaterSessionExpired) { throw e }
-                catch (_: Exception) { null }
-            }
-            if (status?.offline == true) throw java.io.IOException("设备当前不在线，请稍后再试")
-            if (status?.disabled == true) throw java.io.IOException("设备已被禁用，请联系管理员")
-            if (status != null && !status.available) throw java.io.IOException("设备正在使用中，请稍后再试")
+            withContext(Dispatchers.IO) { api.checkStartAllowed(currentToken, device.id) }
             // Persist before sending: timeouts and repeated widget taps cannot resend immediately.
             store.markControlAttempt()
             try { withContext(Dispatchers.IO) { api.start(currentToken, device.id, ptype = 91) } }

@@ -81,16 +81,33 @@ class WaterApiTest {
         api.start("token", "12345678", ptype = 21)
         assertEquals("/api/v1/dev/start?did=12345678&upgrade=true&ptype=21&args=&rcp=false&cnt=1", server.takeRequest().path)
     }
-    @Test fun deviceStatusMapsLinkAndBusinessCodes() {
-        reply("""{"code":0,"data":{"device":{"status":1,"gene":{"status":99}}}}""")
-        assertTrue(api.status("token", "12345678").available)
-        assertEquals("token", server.takeRequest().getHeader("Authorization"))
+    @Test fun idleDeviceIsAllowedEvenWhenLinkSnapshotIsZero() {
         reply("""{"code":0,"data":{"device":{"status":0,"gene":{"status":99}}}}""")
-        assertTrue(api.status("token", "12345678").offline)
-        reply("""{"code":0,"data":{"device":{"status":1,"gene":{"status":98}}}}""")
-        assertTrue(api.status("token", "12345678").disabled)
-        reply("""{"code":0,"data":{"device":{"status":1,"gene":{"status":1}}}}""")
-        assertFalse(api.status("token", "12345678").available)
+        api.checkStartAllowed("token", "12345678")
+        val req = server.takeRequest()
+        assertEquals("/api/v1/ui/app/dev/status?did=12345678&more=false", req.path)
+        assertEquals("token", req.getHeader("Authorization"))
+        assertEquals(1, server.requestCount)
+    }
+    @Test fun missingBusinessStatusDoesNotImplyOccupied() {
+        reply("""{"code":0,"data":{"device":{"status":0}}}""")
+        api.checkStartAllowed("token", "12345678")
+    }
+    @Test fun disabledAndBusyDevicesAreBlockedRegardlessOfLinkSnapshot() {
+        for (link in listOf(0, 1)) {
+            reply("""{"code":0,"data":{"device":{"status":$link,"gene":{"status":98}}}}""")
+            val disabled = assertThrows(IOException::class.java) { api.checkStartAllowed("token", "12345678") }
+            assertEquals("设备已被禁用，请联系管理员", disabled.message)
+            reply("""{"code":0,"data":{"device":{"status":$link,"gene":{"status":1}}}}""")
+            val busy = assertThrows(IOException::class.java) { api.checkStartAllowed("token", "12345678") }
+            assertEquals("设备正在使用中，请稍后再试", busy.message)
+        }
+    }
+    @Test fun precheckToleratesUnavailableStatusButPropagatesExpiredSession() {
+        server.enqueue(MockResponse().setResponseCode(503))
+        api.checkStartAllowed("token", "12345678")
+        reply("""{"code":-99}""")
+        assertThrows(WaterSessionExpired::class.java) { api.checkStartAllowed("expired", "12345678") }
     }
     @Test fun bindFavoritesDeviceWithoutStartingIt() {
         reply("""{"code":0}""")

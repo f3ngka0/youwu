@@ -40,6 +40,7 @@ import java.time.LocalDate
 data class MainUiState(
     val bootstrapped: Boolean = false,
     val loggedIn: Boolean = false,
+    val loginRequested: Boolean = false,
     val selectedTab: Int = 0,
     val settings: AppSettings = AppSettings(),
     /** 当前展示的学期 */
@@ -322,13 +323,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun reopenWelcome() = viewModelScope.launch {
         container.settings.restartWelcome()
         val settings = container.settings.first()
-        _state.update { it.copy(settings = settings, welcomeError = null) }
+        _state.update { it.copy(settings = settings, welcomeError = null, loginRequested = false) }
     }
 
     fun termStartOf(s: AppSettings, term: TermSpec): LocalDate =
         s.termStartFor(term)
 
     // ------------------------------------------------------------ 登录/登出
+
+    fun requestTeachingLogin() = _state.update { it.copy(loginRequested = true, loginError = null) }
+    fun dismissTeachingLogin() = _state.update { it.copy(loginRequested = false, loginError = null) }
 
     fun login(account: String, password: String, baseUrl: String, remember: Boolean) {
         if (_state.value.loginBusy || _state.value.firstFetchActive || _state.value.syncing) return
@@ -345,7 +349,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val term = TermCalculator.autoTerm(today)
             _state.update {
                 it.copy(
-                    loggedIn = true, loginBusy = false,
+                    loggedIn = true, loginBusy = false, loginRequested = false,
                     settings = s, term = term,
                     week = TermCalculator.weekOf(termStartOf(s, term), today).coerceIn(1, s.termWeeks),
                     firstFetchActive = true, firstFetchFailed = false, fetchLogs = emptyList(),
@@ -391,11 +395,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             container.backgroundSyncError.value = null
             container.settings.logout()
             withContext(Dispatchers.IO) { container.cache.clear() }
+            val settings = container.settings.first()
+            val term = TermCalculator.autoTerm(today)
+            manualTermSelection = false
             _state.update {
                 MainUiState(
                     bootstrapped = true,
                     loggedIn = false,
-                    settings = it.settings.copy(account = "", passwordEnc = ""),
+                    settings = settings, term = term,
+                    week = TermCalculator.weekOf(termStartOf(settings, term), today).coerceIn(1, settings.termWeeks),
                 )
             }
             refreshWidgets()
@@ -406,11 +414,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 刷新当前展示的学期课表 */
     fun refresh() {
+        if (!_state.value.loggedIn) return requestTeachingLogin()
         sync(_state.value.term)
     }
 
     fun selectTerm(term: TermSpec) {
         if (term == _state.value.term) return
+        if (!_state.value.loggedIn) {
+            _state.update { it.copy(term = term, week = 1, schedule = null) }
+            return
+        }
         manualTermSelection = true
         viewModelScope.launch {
             val s = _state.value.settings
@@ -855,9 +868,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         updateAvailable = null,
                     )
                     // 用户点过「不再提示这个版本」：安静跳过，不打扰
-                    found.version == settings.skippedUpdateVersion -> st.copy(
+                    !manual && found.version == settings.skippedUpdateVersion -> st.copy(
                         updateChecking = false,
-                        updateHint = if (manual) "发现新版本 ${found.version}（已设为不再提示）" else null,
+                        updateHint = null,
                         updateHintError = false,
                         updateAvailable = null,
                     )

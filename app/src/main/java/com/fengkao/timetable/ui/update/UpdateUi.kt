@@ -17,7 +17,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,19 +40,15 @@ import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkGray
 import com.fengkao.timetable.ui.theme.InkMid
 
-/**
- * 发现新版本时的弹窗。
- *
- * 三个出口：去 GitHub 下载（主）/ 以后再说 / 不再提示这个版本。
- * 「不再提示」记的是具体版本号，所以下个版本放出来仍会提醒，不会一关就永久静音。
- */
 @Composable
 fun UpdateDialog(
     info: UpdateInfo,
-    onDownload: () -> Unit,
     onLater: () -> Unit,
     onSkipVersion: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val mirror = info.mirrorUrl
+    var useMirror by rememberSaveable(info.version) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onLater,
         containerColor = CardWhite,
@@ -63,18 +65,34 @@ fun UpdateDialog(
             }
         },
         text = {
-            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                if (info.notes.isNotBlank()) {
-                    // Release 正文是 Markdown 原文，这里按纯文本展示：# 和小节标题原样保留，
-                    // 比硬塞一个 Markdown 渲染器稳，字数也不多。
-                    Text(cleanNotes(info.notes), color = InkMid, fontSize = 13.sp, lineHeight = 20.sp)
-                } else {
-                    Text("这个版本带来了一些改进与修复。", color = InkMid, fontSize = 13.sp)
+            Column {
+                Column(Modifier.weight(1f, fill = false).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    ReleaseNotes(info.notes.ifBlank { "这个版本带来了一些改进与修复。" })
+                }
+                if (mirror != null) {
+                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        for (proxy in listOf(false, true)) {
+                            val selected = useMirror == proxy
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp)
+                                .selectable(selected, role = Role.RadioButton) { useMirror = proxy },
+                                verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected, onClick = null)
+                                Text(if (proxy) "镜像下载" else "GitHub 直连",
+                                    modifier = Modifier.padding(start = 6.dp), color = InkDark, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    Text(if (useMirror) "第三方镜像 gh-proxy.com，仅用于下载公开安装包。"
+                        else "直连下载较慢时，可切换到第三方镜像。", color = InkGray, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDownload) {
+            TextButton(onClick = {
+                val url = mirror?.takeIf { useMirror } ?: info.apkUrl ?: info.pageUrl
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                    .onFailure { android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show() }
+            }) {
                 Text(
                     if (info.apkUrl != null) "去下载" else "查看发布页",
                     color = BrandGreen,
@@ -103,7 +121,6 @@ fun UpdateRow(
     hintError: Boolean,
     onCheck: () -> Unit,
 ) {
-    val context = LocalContext.current
     com.fengkao.timetable.ui.theme.NativeGlassPanel(corner = 26.dp) {
     Row(
         Modifier
@@ -151,31 +168,3 @@ fun UpdateRow(
     }
     }
 }
-
-/** 打开发布页 / 直连 APK：优先浏览器打开，交给系统下载器与浏览器处理，不自己实现下载 */
-fun openUpdatePage(context: android.content.Context, info: UpdateInfo) {
-    val url = info.apkUrl ?: info.pageUrl
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-}
-
-/**
- * Release 正文是 Markdown 原文，这里只剥离标记符号、保留文字：
- * 标题的 `#`、列表的 `- `、行内 `**粗体**`、`` `代码` ``、`[文字](链接)` 都还原成纯文本，
- * 上下文里塞一个 Markdown 渲染器不值得，字数也不多。
- */
-private val mdLink = Regex("""\[([^\]]*)]\(([^)]*)\)""")
-
-internal fun cleanNotes(raw: String): String = raw.lineSequence()
-    .map { line ->
-        line
-            // 列表符号必须先转成「·」，否则下一步会把 `*` 当强调符号吃掉
-            .replace(Regex("""^\s*[-*+]\s+"""), "· ")
-            .replace(Regex("""^\s*#{1,6}\s*"""), "")
-            .let { mdLink.replace(it, "$1") }
-            .replace(Regex("""(\*\*|__|\*|`|~~)"""), "")
-            .trim()
-    }
-    .filter { it.isNotBlank() }
-    .joinToString("\n")

@@ -44,6 +44,13 @@ class DemoActivity : ComponentActivity() {
                     when (screenState) {
                         "welcome" -> WelcomeScreen(main)
                         "login" -> LoginScreen(main)
+                        "update" -> com.fengkao.timetable.ui.update.UpdateDialog(
+                            info = com.fengkao.timetable.data.update.UpdateInfo(
+                                "2.0.2", "演示", "## 扫码与设备管理\n\n- **竖屏扫码**，支持低对比度屏幕。\n- [x] 设备列表可滚动\n\n> 可稍后登录教务系统。\n\n[发布说明](https://github.com/f3ngka0/youwu/releases) 与 `APK` 下载\n\n| 方式 | 说明 |\n| --- | --- |\n| 直连 | GitHub |",
+                                "https://github.com/f3ngka0/youwu/releases",
+                                "https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk", true,
+                            ), onLater = ::finish, onSkipVersion = ::finish,
+                        )
                         else -> MainScaffold(main)
                     }
                 }
@@ -163,7 +170,9 @@ class DemoActivity : ComponentActivity() {
                         loggedIn = true,
                         configured = true,
                         phone = "13800001234",
-                        devices = listOf(
+                        devices = if (intent.getStringExtra("serviceState") == "many") {
+                            (1..40).map { WaterDevice("DEMO-WATER-" + it.toString().padStart(2, '0'), "教学楼 ${it} 层饮水机") }
+                        } else listOf(
                             WaterDevice("DEMO-WATER-01", "教学楼一层饮水机"),
                             WaterDevice("DEMO-WATER-02", "图书馆二层饮水机"),
                         ),

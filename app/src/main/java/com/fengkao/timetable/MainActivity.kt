@@ -76,7 +76,7 @@ private fun AppRoot(viewModel: MainViewModel) {
         when {
             !state.settings.welcomeCompleted -> WelcomeScreen(viewModel)
 
-            !state.loggedIn -> LoginScreen(viewModel)
+            !state.loggedIn && state.loginRequested -> LoginScreen(viewModel)
 
             // 登录后的首次课表获取：进度页（含日志），获取完成才进入主界面
             state.firstFetchActive || state.firstFetchFailed -> FetchProgressScreen(

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -66,7 +68,7 @@ import com.fengkao.timetable.ui.theme.SignalError
 import com.fengkao.timetable.ui.theme.SignalSuccess
 import com.fengkao.timetable.ui.theme.TabularStyle
 import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import com.fengkao.timetable.ui.scan.deviceScanOptions
 
 @Composable
 fun WaterScreen(
@@ -118,13 +120,7 @@ private fun WaterScreenContent(
         it.contents?.let { code -> model.bind(code, fromScan = true) }
     }
     fun scan() {
-        scanner.launch(
-            ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("扫描饮水设备二维码")
-                .setBeepEnabled(false)
-                .setOrientationLocked(false)
-        )
+        scanner.launch(deviceScanOptions("将饮水机屏幕上的二维码对准框内\n避开反光，保持清晰后稍作停留"))
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) scan() else model.message("未开启相机权限，可手动输入设备编号")
@@ -213,29 +209,31 @@ private fun WaterScreenContent(
             Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("饮水设备管理", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = InkDark)
                 if (s.devices.isNotEmpty()) {
-                    NativeGlassPanel(corner = 24.dp, modifier = Modifier.fillMaxWidth()) {
-                        s.devices.forEachIndexed { idx, device ->
-                            val selected = device.id == s.selectedId
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clickable(enabled = !s.busy) {
-                                        model.select(device.id)
-                                        showDeviceSheet = false
+                    NativeGlassPanel(corner = 24.dp, modifier = Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                        LazyColumn {
+                            itemsIndexed(s.devices, key = { _, device -> device.id }) { idx, device ->
+                                val selected = device.id == s.selectedId
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !s.busy) {
+                                            model.select(device.id)
+                                            showDeviceSheet = false
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(device.name, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = InkDark)
+                                        Text(device.id, fontSize = 12.sp, color = InkMid, style = TabularStyle, modifier = Modifier.padding(top = 2.dp))
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(device.name, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = InkDark)
-                                    Text(device.id, fontSize = 12.sp, color = InkMid, style = TabularStyle, modifier = Modifier.padding(top = 2.dp))
+                                    if (selected) {
+                                        Text("当前", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ServiceKind.Drinking.ink)
+                                    }
                                 }
-                                if (selected) {
-                                    Text("当前", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ServiceKind.Drinking.ink)
-                                }
+                                if (idx < s.devices.lastIndex) NativeInsetDivider(startPadding = 16.dp)
                             }
-                            if (idx < s.devices.lastIndex) NativeInsetDivider(startPadding = 16.dp)
                         }
                     }
                 }

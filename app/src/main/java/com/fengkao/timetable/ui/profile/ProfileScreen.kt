@@ -68,7 +68,7 @@ fun ProfileScreen(
     }
     val s = state.settings
     val student = state.schedule?.student
-    val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "当前用户" }
+    val name = student?.name?.takeIf { it.isNotBlank() } ?: s.account.ifBlank { "未登录教务系统" }
     val studentId = student?.studentId?.takeIf { it.isNotBlank() } ?: s.account
     val term = state.term ?: TermCalculator.autoTerm()
     val start = viewModel.termStartOf(s, term)
@@ -113,12 +113,16 @@ fun ProfileScreen(
                                     totalLessons = progress.totalLessons,
                                     percent = progress.percent,
                                     ratio = (progress.percent / 100f).coerceIn(0f, 1f),
-                                    onAccountClick = { go(ProfilePage.ACCOUNT) },
+                                    onAccountClick = { if (state.loggedIn) go(ProfilePage.ACCOUNT) else viewModel.requestTeachingLogin() },
                                 )
 
                                 SettingsSection("课表与服务") {
                                     SettingsItem("课程表设置", AppIcons.Outlined.CalendarMonth, divider = true) { go(ProfilePage.SCHEDULE) }
-                                    SettingsItem("同步与数据", AppIcons.Outlined.Sync, value = if (s.autoSync) "自动" else "手动", divider = true) { go(ProfilePage.SYNC) }
+                                    if (state.loggedIn) {
+                                        SettingsItem("同步与数据", AppIcons.Outlined.Sync, value = if (s.autoSync) "自动" else "手动", divider = true) { go(ProfilePage.SYNC) }
+                                    } else {
+                                        SettingsItem("登录教务系统", AppIcons.AutoMirrored.Outlined.Login, divider = true, onClick = viewModel::requestTeachingLogin)
+                                    }
                                     SettingsItem("校园服务账户", AppIcons.Outlined.WaterDrop) { go(ProfilePage.SERVICES) }
                                 }
                                 SettingsSection("应用") {
@@ -146,7 +150,7 @@ fun ProfileScreen(
                                     SettingsItem("个人信息", Icons.Outlined.Person, divider = true) { go(ProfilePage.PERSONAL_INFO) }
                                     SettingsItem("教务系统账户", AppIcons.Outlined.School) { go(ProfilePage.TEACHING_ACCOUNT) }
                                 }
-                                SettingsSection(danger = true) {
+                                if (state.loggedIn) SettingsSection(danger = true) {
                                     SettingsItem(
                                         "退出当前用户",
                                         AppIcons.AutoMirrored.Outlined.Logout,
@@ -301,7 +305,6 @@ fun ProfileScreen(
                                 openLicenses = { go(ProfilePage.LICENSES) },
                                 state = state,
                                 onCheckUpdate = { viewModel.checkUpdate(manual = true) },
-                                onOpenUpdate = { com.fengkao.timetable.ui.update.openUpdatePage(context, it) },
                                 onOpenEasterEggStats = { go(ProfilePage.INSIGHTS) },
                             )
 
@@ -332,7 +335,7 @@ fun ProfileScreen(
                 title = { Text(if (user) "确认退出当前用户？" else if (relogin) "重新登录${service}账户？" else "退出${service}账户？", color = InkDark) },
                 text = {
                     Text(
-                        if (user) "将清除本机保存的教务账号密码与课表缓存，之后需要重新登录。喝水与洗澡账户不受影响。"
+                        if (user) "将清除本机保存的教务账号密码与课表缓存。之后可在“我的”重新登录，喝水与洗澡账户不受影响。"
                         else "仅移除${service}服务的登录凭据，保留同一账户的默认设备，其他账户不受影响。",
                         color = InkMid,
                     )
@@ -342,7 +345,10 @@ fun ProfileScreen(
                         enabled = !busy,
                         onClick = {
                             confirm = null
-                            if (user) viewModel.logout() else if (waterAction) waterModel.logout() else showerModel.logout()
+                            if (user) {
+                                stack = listOf(ProfilePage.HOME.name)
+                                viewModel.logout()
+                            } else if (waterAction) waterModel.logout() else showerModel.logout()
                         },
                     ) { Text(if (relogin) "重新登录" else "退出", color = DangerFg) }
                 },
@@ -379,7 +385,7 @@ private fun ProfileHeroCard(
             Column(Modifier.weight(1f)) {
                 Text(name, color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "学号 ${studentId.ifBlank { "暂无信息" }}",
+                    if (studentId.isBlank()) "点击登录并同步课表" else "学号 $studentId",
                     color = InkGray,
                     fontSize = 12.sp,
                     style = TabularStyle,

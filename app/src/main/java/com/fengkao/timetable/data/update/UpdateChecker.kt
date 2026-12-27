@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -22,7 +23,19 @@ data class UpdateInfo(
     val apkUrl: String?,
     /** 是否比当前安装的版本新 */
     val newer: Boolean,
-)
+) {
+    // 镜像仅接收本项目公开 APK 的 GitHub 下载地址，不转发令牌、查询参数或其他站点。
+    val mirrorUrl: String? get() {
+        val url = apkUrl?.toHttpUrlOrNull() ?: return null
+        if (!url.isHttps || url.host != "github.com" || url.port != 443 ||
+            url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.query != null || url.fragment != null ||
+            !releaseApk.matches(url.encodedPath)) return null
+        return "https://gh-proxy.com/$url"
+    }
+}
+
+private val releaseApk = Regex("""/f3ngka0/youwu/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+\.apk""", RegexOption.IGNORE_CASE)
 
 /**
  * 检查更新：读 GitHub 的 releases/latest。
@@ -69,15 +82,16 @@ class UpdateChecker(
             UpdateInfo(
                 version = version,
                 title = json.optString("name").ifBlank { "有梧 $version" },
-                notes = json.optString("body").trim(),
-                pageUrl = json.optString("html_url").ifBlank { "https://github.com/$owner/$repo/releases" },
+                notes = if (json.isNull("body")) "" else json.optString("body").trim(),
+                pageUrl = json.optString("html_url").toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == "github.com" }?.toString()
+                    ?: "https://github.com/$owner/$repo/releases",
                 apkUrl = json.optJSONArray("assets")
                     ?.let { assets ->
                         (0 until assets.length())
                             .map { assets.getJSONObject(it) }
                             .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
                             ?.optString("browser_download_url")
-                            ?.takeIf { it.isNotBlank() }
+                            ?.toHttpUrlOrNull()?.takeIf { it.isHttps && it.host == "github.com" }?.toString()
                     },
                 newer = isNewer(version, currentVersion),
             )

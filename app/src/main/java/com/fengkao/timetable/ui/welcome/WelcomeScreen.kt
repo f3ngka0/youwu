@@ -127,7 +127,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                 nextLabel = when {
                     isService -> "返回账户列表"
                     current == WelcomeStep.INTRO -> "开始设置"
-                    current == WelcomeStep.READY -> if (main.loggedIn) "开始使用" else "完成并去登录"
+                    current == WelcomeStep.READY -> "开始使用"
                     else -> "下一步"
                 },
                 nextEnabled = if (isService) !busy else canContinue,
@@ -157,7 +157,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                 "shower" -> "使用趣智校园账户，登录后可连接浴室热水器。"
                                 "xuexitong" -> "登录后自动汇总作业、签到与课程公告，课表页会显示通知卡片。"
                                 else -> if (current == WelcomeStep.READY && !main.loggedIn)
-                                    "偏好已保存，接下来登录教务账户即可查看课程。" else current.subtitle
+                                    "可以直接使用校园服务，之后在“我的”登录教务系统即可同步课程。" else current.subtitle
                             },
                             isService = page == "water" || page == "shower" || page == "xuexitong",
                         ) {
@@ -196,8 +196,8 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                         SettingsSection {
                                             SettingsSwitchItem("显示周末", Icons.Outlined.DateRange,
                                                 "显示周六、周日", main.settings.showWeekend,
-                                                mainModel::setShowWeekend, divider = true, subtitleColor = InkMid)
-                                            SettingsSwitchItem("自动更新课程表", AppIcons.Outlined.Sync,
+                                                mainModel::setShowWeekend, divider = main.loggedIn, subtitleColor = InkMid)
+                                            if (main.loggedIn) SettingsSwitchItem("自动更新课程表", AppIcons.Outlined.Sync,
                                                 "启动时同步，每 ${SyncScheduler.PERIOD_HOURS} 小时后台更新",
                                                 main.settings.autoSync, mainModel::setAutoSync, subtitleColor = InkMid)
                                         }
@@ -223,7 +223,7 @@ fun WelcomeScreen(mainModel: MainViewModel) {
                                         }
                                         SettingsSection("课表偏好") {
                                             SettingsValue("显示周末", if (main.settings.showWeekend) "开启" else "关闭", InkMid)
-                                            SettingsValue("自动更新", if (main.settings.autoSync) "开启" else "关闭", InkMid)
+                                            if (main.loggedIn) SettingsValue("自动更新", if (main.settings.autoSync) "开启" else "关闭", InkMid)
                                             SettingsValue("学期周数", "${main.settings.termWeeks} 周", InkMid)
                                         }
                                         SettingsHint("喝水和洗澡设备可在对应页面的“设备管理”中绑定；学习通通知可在课程页卡片中查看。")

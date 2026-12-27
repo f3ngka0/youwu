@@ -12,13 +12,6 @@ import java.util.concurrent.TimeUnit
 
 data class WaterDevice(val id: String, val name: String)
 
-/** 设备状态：link 为链路状态（0 表示离线），gene 为业务状态（99 空闲、98 禁用，其余视为使用中）。 */
-data class WaterDeviceStatus(val link: Int, val gene: Int) {
-    val offline: Boolean get() = link == 0
-    val disabled: Boolean get() = gene == 98
-    val available: Boolean get() = link != 0 && gene == 99
-}
-
 class WaterSessionExpired(message: String = "喝水登录已过期，请重新登录") : IOException(message)
 
 /** 服务端业务码错误；与网络异常区分，便于决定是否切换支付方式。 */
@@ -122,10 +115,24 @@ class WaterApi(
             .optJSONObject("data")?.optJSONObject("dev")?.optString("id").orEmpty()
     }.getOrDefault("").takeIf { it.isNotBlank() && it != "null" } ?: id
 
-    fun status(token: String, id: String): WaterDeviceStatus {
-        val device = json("/ui/app/dev/status?did=${encode(id)}&more=false", token)
-            .optJSONObject("data")?.optJSONObject("device") ?: throw IOException("设备状态读取失败")
-        return WaterDeviceStatus(device.optInt("status", 1), device.optJSONObject("gene")?.optInt("status", 0) ?: 0)
+    /** 链路快照 device.status 为 0 时业务状态仍可能空闲。预检只拦截禁用和占用，启动结果以 /dev/start 为准。 */
+    fun checkStartAllowed(token: String, id: String) {
+        val gene = try {
+            json("/ui/app/dev/status?did=${encode(id)}&more=false", token)
+                .optJSONObject("data")?.optJSONObject("device")?.optJSONObject("gene")
+                ?.optString("status")?.toIntOrNull()
+        } catch (e: WaterSessionExpired) {
+            throw e
+        } catch (_: IOException) {
+            null
+        } catch (_: org.json.JSONException) {
+            null
+        }
+        when (gene) {
+            null, 99 -> return
+            98 -> throw IOException("设备已被禁用，请联系管理员")
+            else -> throw IOException("设备正在使用中，请稍后再试")
+        }
     }
 
     /** [ptype] 91 为钱包支付，21 为支付宝免密支付；参数与官方客户端保持一致。 */

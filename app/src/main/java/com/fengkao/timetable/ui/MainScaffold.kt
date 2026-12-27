@@ -43,7 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,7 +107,6 @@ fun MainScaffold(viewModel: MainViewModel) {
     com.fengkao.timetable.ui.xuexitong.XuexitongNotificationPermissionEffect(xuexitongModel)
     val tabStateHolder = rememberSaveableStateHolder()
     val backdrop = rememberLayerBackdrop()
-    val context = LocalContext.current
 
     var arrangeActive by remember { mutableStateOf(false) }
     var profileOpen by rememberSaveable { mutableStateOf(false) }
@@ -286,10 +284,6 @@ fun MainScaffold(viewModel: MainViewModel) {
     state.updateAvailable?.let { info ->
         com.fengkao.timetable.ui.update.UpdateDialog(
             info = info,
-            onDownload = {
-                com.fengkao.timetable.ui.update.openUpdatePage(context, info)
-                viewModel.dismissUpdatePrompt()
-            },
             onLater = { viewModel.dismissUpdatePrompt() },
             onSkipVersion = { viewModel.skipUpdateVersion(info.version) },
         )

@@ -75,7 +75,7 @@ import com.fengkao.timetable.ui.water.ServiceKind
 import com.fengkao.timetable.ui.water.ServiceMessage
 import com.fengkao.timetable.ui.water.ServiceStatusControlCard
 import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import com.fengkao.timetable.ui.scan.deviceScanOptions
 
 @Composable
 fun ShowerScreen(
@@ -110,13 +110,7 @@ private fun ShowerContent(
 
     val scanner = rememberLauncherForActivityResult(ScanContract()) { it.contents?.let(model::bind) }
     fun scan() {
-        scanner.launch(
-            ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("扫描趣智校园热水器二维码")
-                .setBeepEnabled(false)
-                .setOrientationLocked(false)
-        )
+        scanner.launch(deviceScanOptions("将热水器二维码对准框内\n避开反光，保持清晰后稍作停留"))
     }
     val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         if (it) scan() else model.message("未开启相机权限，可手动输入设备码")

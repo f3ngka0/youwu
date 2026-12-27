@@ -114,7 +114,6 @@ internal fun AboutPage(
     openLicenses: () -> Unit,
     state: MainUiState,
     onCheckUpdate: () -> Unit,
-    onOpenUpdate: (com.fengkao.timetable.data.update.UpdateInfo) -> Unit,
     onOpenEasterEggStats: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -174,10 +173,7 @@ internal fun AboutPage(
         latest = state.updateAvailable,
         hint = state.updateHint,
         hintError = state.updateHintError,
-        onCheck = {
-            val found = state.updateAvailable
-            if (found != null) onOpenUpdate(found) else onCheckUpdate()
-        },
+        onCheck = onCheckUpdate,
     )
     SettingsSection { SettingsItem("开源许可", AppIcons.Outlined.Description, onClick = openLicenses) }
     SettingsHint("数据直连学校教务与校园服务，凭据仅本地加密保存。")

@@ -62,6 +62,7 @@ import com.fengkao.timetable.ui.theme.SkyInkSecondary
 @Composable
 fun LoginScreen(viewModel: MainViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    androidx.activity.compose.BackHandler { if (!state.loginBusy) viewModel.dismissTeachingLogin() }
     com.fengkao.timetable.ui.theme.NativeAtmosphereBackdrop(com.fengkao.timetable.ui.theme.AtmosphereVariant.Hero) {
         Column(
             Modifier
@@ -70,7 +71,10 @@ fun LoginScreen(viewModel: MainViewModel) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
         ) {
-            Spacer(Modifier.height(64.dp))
+            TextButton(onClick = viewModel::dismissTeachingLogin, enabled = !state.loginBusy) {
+                Text("返回", color = SkyInkPrimary)
+            }
+            Spacer(Modifier.height(16.dp))
 
             // 品牌区（随当前主题顶部天幕深浅自动适配字体极性）
             Box(

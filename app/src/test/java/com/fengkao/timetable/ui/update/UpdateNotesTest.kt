@@ -10,6 +10,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UpdateNotesTest {
+    @Test fun dialogOmitsOnlyTheVersionAndDownloadLinksItAlreadyDisplays() {
+        val url = "https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk"
+        val info = UpdateInfo("2.0.2", "有梧 2.0.2", "", "", url, true)
+        val notes = "\uFEFF# 有梧 2.0.2\n\n[下载]($url) | [镜像](${info.mirrorUrl})\n\n## 修复\n\n- 设备管理"
+        val root = dialogNotes(info.copy(notes = notes))
+        assertEquals("修复", noteText(root.firstChild, Color.Blue, Color.Gray).text)
+        assertEquals("设备管理", noteText(root.lastChild, Color.Blue, Color.Gray).text)
+
+        val custom = dialogNotes(info.copy(notes = "# 新功能\n\n[教程](https://example.org)"))
+        assertEquals("新功能", noteText(custom.firstChild, Color.Blue, Color.Gray).text)
+        val mixed = dialogNotes(info.copy(notes = "[下载]($url) | [教程](https://example.org)"))
+        assertEquals("下载 | 教程", noteText(mixed.firstChild, Color.Blue, Color.Gray).text)
+        val noApk = dialogNotes(info.copy(notes = "[下载]($url)", apkUrl = null))
+        assertNotNull(noApk.firstChild)
+    }
+
     @Test fun rendersGitHubNotes() {
         val root = parseNotes("\uFEFF# 更新\n\n**加粗** `v1_a` [详情](https://github.com) ~~旧版~~\n\n- [x] 已修复\n\n| 项 | 值 |\n|---|---|\n| 1 | 2 |")
         assertTrue(root.firstChild is Heading)

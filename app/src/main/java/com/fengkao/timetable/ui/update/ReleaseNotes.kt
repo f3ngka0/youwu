@@ -19,7 +19,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fengkao.timetable.ui.theme.BrandGreen
+import com.fengkao.timetable.data.update.UpdateInfo
+import com.fengkao.timetable.ui.theme.InkMuted
 import com.fengkao.timetable.ui.theme.InkDark
 import com.fengkao.timetable.ui.theme.InkMid
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -73,17 +74,41 @@ internal fun noteText(node: Node, accent: Color, codeBg: Color): AnnotatedString
     inline(node)
 }
 
+/** GitHub 发布页的版本标题和独立下载行已由弹窗提供，保留其余 Markdown。 */
+internal fun dialogNotes(info: UpdateInfo): Node {
+    val root = parseNotes(info.notes)
+    val title = root.firstChild as? Heading
+    if (title?.level == 1 && title.firstChild is MarkdownText && title.firstChild.next == null) {
+        val text = (title.firstChild as MarkdownText).literal.trim()
+        if (text in listOf("有梧 ${info.version}", "有梧 v${info.version}", "v${info.version}", info.version)) title.unlink()
+    }
+    val downloads = root.firstChild as? org.commonmark.node.Paragraph
+    if (downloads != null && info.apkUrl != null) {
+        val nodes = downloads.children().toList()
+        if (nodes.any { it is Link } && nodes.all {
+            when (it) {
+                is Link -> it.destination == info.apkUrl || it.destination == info.mirrorUrl
+                is MarkdownText -> it.literal.trim() in listOf("", "|")
+                is SoftLineBreak, is HardLineBreak -> true
+                else -> false
+            }
+        }) downloads.unlink()
+    }
+    return root
+}
+
 @Composable
-internal fun ReleaseNotes(raw: String) {
-    val root = remember(raw) { parseNotes(raw) }
-    NoteBlocks(root)
+internal fun ReleaseNotes(info: UpdateInfo) {
+    val root = remember(info) { dialogNotes(info) }
+    if (root.firstChild == null) Text("这个版本带来了一些改进与修复。", color = InkMid, fontSize = 14.sp)
+    else NoteBlocks(root)
 }
 
 @Composable
 private fun NoteBlocks(parent: Node) {
-    val accent = BrandGreen
+    val accent = InkDark
     val tint = InkMid.copy(alpha = 0.10f)
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (block in parent.children()) {
             when (block) {
                 is TaskListItemMarker -> continue // 与正文并排显示在列表标记位置
@@ -97,7 +122,8 @@ private fun NoteBlocks(parent: Node) {
                                 block is OrderedList -> "${number++}. "
                                 else -> "•  "
                             }
-                            Text(marker, color = accent, fontSize = 14.sp, lineHeight = 21.sp)
+                            Text(marker, color = InkMuted, fontSize = 14.sp, lineHeight = 21.sp,
+                                modifier = Modifier.widthIn(min = 16.dp))
                             Box(Modifier.weight(1f)) { NoteBlocks(item) }
                         }
                     }
@@ -133,12 +159,12 @@ private fun NoteBlocks(parent: Node) {
                 is HtmlBlock -> Text(block.literal.trim(), color = InkMid, fontSize = 13.sp)
                 else -> {
                     val heading = block as? Heading
-                    val size = when (heading?.level) { 1 -> 19; 2 -> 17; null -> 14; else -> 15 }
+                    val size = when (heading?.level) { 1 -> 17; 2 -> 16; null -> 14; else -> 15 }
                     Text(remember(block, accent, tint) { noteText(block, accent, tint) },
                         fontWeight = if (heading != null) FontWeight.Bold else FontWeight.Normal,
                         color = if (heading != null) InkDark else InkMid,
                         fontSize = size.sp, lineHeight = (size + 7).sp,
-                        modifier = Modifier.padding(top = if (heading != null && block.previous != null) 6.dp else 0.dp))
+                        modifier = Modifier.padding(top = if (heading != null && block.previous != null) 10.dp else 0.dp))
                 }
             }
         }

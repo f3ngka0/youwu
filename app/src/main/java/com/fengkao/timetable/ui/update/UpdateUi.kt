@@ -2,112 +2,160 @@ package com.fengkao.timetable.ui.update
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.RadioButton
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.fengkao.timetable.BuildConfig
+import com.fengkao.timetable.R
 import com.fengkao.timetable.data.update.UpdateInfo
-import com.fengkao.timetable.ui.theme.BrandGreen
-import com.fengkao.timetable.ui.theme.BrandGreenSoft
-import com.fengkao.timetable.ui.theme.CardWhite
-import com.fengkao.timetable.ui.theme.InkDark
-import com.fengkao.timetable.ui.theme.InkGray
-import com.fengkao.timetable.ui.theme.InkMid
+import com.fengkao.timetable.ui.theme.*
 
 @Composable
 fun UpdateDialog(
     info: UpdateInfo,
     onLater: () -> Unit,
     onSkipVersion: () -> Unit,
+    currentVersion: String = BuildConfig.VERSION_NAME,
 ) {
     val context = LocalContext.current
-    val mirror = info.mirrorUrl
-    var useMirror by rememberSaveable(info.version) { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onLater,
-        containerColor = CardWhite,
-        shape = RoundedCornerShape(20.dp),
-        title = {
+    fun open(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure { android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+    Dialog(onDismissRequest = onLater, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp).widthIn(max = 420.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp), color = CardWhite,
+        ) {
             Column {
-                Text("发现新版本 ${info.version}", color = InkDark, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    "当前版本 ${BuildConfig.VERSION_NAME}",
-                    color = InkGray,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        },
-        text = {
-            Column {
-                Column(Modifier.weight(1f, fill = false).heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    ReleaseNotes(info.notes.ifBlank { "这个版本带来了一些改进与修复。" })
-                }
-                if (mirror != null) {
-                    Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-                        for (proxy in listOf(false, true)) {
-                            val selected = useMirror == proxy
-                            Row(Modifier.weight(1f).heightIn(min = 48.dp)
-                                .selectable(selected, role = Role.RadioButton) { useMirror = proxy },
-                                verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected, onClick = null)
-                                Text(if (proxy) "镜像下载" else "GitHub 直连",
-                                    modifier = Modifier.padding(start = 6.dp), color = InkDark, fontSize = 13.sp)
-                            }
+                Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 10.dp, top = 18.dp, bottom = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Image(painterResource(R.drawable.ic_app_logo), null, Modifier.size(42.dp))
+                    Column(Modifier.weight(1f).padding(start = 13.dp)) {
+                        Text("有梧 ${info.version}", modifier = Modifier.semantics { heading() },
+                            color = InkDark, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 27.sp)
+                        Text("当前版本 $currentVersion", color = InkMid, fontSize = 12.sp, lineHeight = 18.sp)
+                    }
+                    Box {
+                        var more by remember { mutableStateOf(false) }
+                        IconButton(onClick = { more = true }) {
+                            Icon(Icons.Outlined.MoreVert, "更多更新选项", tint = InkMid)
+                        }
+                        DropdownMenu(expanded = more, onDismissRequest = { more = false },
+                            shape = RoundedCornerShape(18.dp), containerColor = CardWhite) {
+                            if (info.apkUrl != null) DropdownMenuItem(
+                                text = { Text("查看发布页", color = InkDark) },
+                                onClick = { more = false; open(info.pageUrl) },
+                            )
+                            DropdownMenuItem(text = { Text("跳过此版本", color = InkDark) },
+                                onClick = { more = false; onSkipVersion() })
                         }
                     }
-                    Text(if (useMirror) "第三方镜像 gh-proxy.com，仅用于下载公开安装包。"
-                        else "直连下载较慢时，可切换到第三方镜像。", color = InkGray, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 22.dp), color = StandardCardBorder)
+                val scroll = rememberScrollState()
+                val surface = CardWhite
+                val thumb = InkMid.copy(alpha = 0.3f)
+                Box(Modifier.weight(1f, fill = false).heightIn(max = 316.dp).drawWithContent {
+                    drawContent()
+                    val range = scroll.maxValue
+                    if (range in 1 until Int.MAX_VALUE) {
+                        val height = (size.height * size.height / (size.height + range))
+                            .coerceAtLeast(18.dp.toPx()).coerceAtMost(size.height)
+                        val y = (size.height - height) * scroll.value / range
+                        drawRoundRect(thumb, Offset(size.width - 7.dp.toPx(), y),
+                            Size(2.dp.toPx(), height), CornerRadius(1.dp.toPx()))
+                    }
+                }) {
+                    Column(Modifier.verticalScroll(scroll).padding(horizontal = 22.dp, vertical = 16.dp)) {
+                        ReleaseNotes(info)
+                    }
+                    if (scroll.canScrollForward) {
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(16.dp)
+                            .background(Brush.verticalGradient(listOf(surface.copy(alpha = 0f), surface))))
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = onLater, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = InkDark.copy(alpha = 0.065f), contentColor = InkDark),
+                        contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("稍后", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    }
+                    DownloadButton(info, ::open, Modifier.weight(2f))
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                val url = mirror?.takeIf { useMirror } ?: info.apkUrl ?: info.pageUrl
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                    .onFailure { android.widget.Toast.makeText(context, "无法打开链接，请检查浏览器", android.widget.Toast.LENGTH_SHORT).show() }
-            }) {
-                Text(
-                    if (info.apkUrl != null) "去下载" else "查看发布页",
-                    color = BrandGreen,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+        }
+    }
+}
+
+@Composable
+private fun DownloadButton(info: UpdateInfo, open: (String) -> Unit, modifier: Modifier) {
+    val mirror = info.mirrorUrl
+    val shortLabel = LocalDensity.current.fontScale > 1.5f
+    Box(modifier) {
+        var routesOpen by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().clip(CircleShape).background(InkDark),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                .clickable(role = Role.Button) { open(info.apkUrl ?: info.pageUrl) }
+                .padding(horizontal = 4.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                val label = when {
+                    info.apkUrl == null -> if (shortLabel) "查看" else "查看发布页"
+                    shortLabel -> "下载"
+                    else -> "下载更新"
+                }
+                Text(label, color = CardWhite,
+                    fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp)
             }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onLater) { Text("以后再说", color = InkGray, fontSize = 13.sp) }
-                TextButton(onClick = onSkipVersion) { Text("不再提示", color = InkGray, fontSize = 13.sp) }
+            if (mirror != null) {
+                Box(Modifier.size(1.dp, 18.dp).background(CardWhite.copy(alpha = 0.3f)))
+                IconButton(onClick = { routesOpen = true }) {
+                    Icon(Icons.Outlined.KeyboardArrowDown, "选择 GitHub 直连或镜像下载", tint = CardWhite, modifier = Modifier.size(20.dp))
+                }
             }
-        },
-    )
+        }
+        if (mirror != null) DropdownMenu(expanded = routesOpen, onDismissRequest = { routesOpen = false },
+            shape = RoundedCornerShape(18.dp), containerColor = CardWhite) {
+            DropdownMenuItem(text = { Text("GitHub 直连", color = InkDark) },
+                onClick = { routesOpen = false; open(requireNotNull(info.apkUrl)) })
+            DropdownMenuItem(text = {
+                Column {
+                    Text("镜像下载", color = InkDark)
+                    Text("第三方服务 gh-proxy.com", fontSize = 12.sp, color = InkMid)
+                }
+            }, onClick = { routesOpen = false; open(mirror) })
+        }
+    }
 }
 
 /**

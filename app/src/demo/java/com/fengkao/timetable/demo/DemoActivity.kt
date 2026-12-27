@@ -44,13 +44,16 @@ class DemoActivity : ComponentActivity() {
                     when (screenState) {
                         "welcome" -> WelcomeScreen(main)
                         "login" -> LoginScreen(main)
-                        "update" -> com.fengkao.timetable.ui.update.UpdateDialog(
-                            info = com.fengkao.timetable.data.update.UpdateInfo(
-                                "2.0.2", "演示", "## 扫码与设备管理\n\n- **竖屏扫码**，支持低对比度屏幕。\n- [x] 设备列表可滚动\n\n> 可稍后登录教务系统。\n\n[发布说明](https://github.com/f3ngka0/youwu/releases) 与 `APK` 下载\n\n| 方式 | 说明 |\n| --- | --- |\n| 直连 | GitHub |",
-                                "https://github.com/f3ngka0/youwu/releases",
-                                "https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk", true,
-                            ), onLater = ::finish, onSkipVersion = ::finish,
-                        )
+                        "update" -> {
+                            MainScaffold(main)
+                            com.fengkao.timetable.ui.update.UpdateDialog(
+                                info = com.fengkao.timetable.data.update.UpdateInfo(
+                                    "2.0.2", "有梧 2.0.2", demoNotes,
+                                    "https://github.com/f3ngka0/youwu/releases",
+                                    "https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk", true,
+                                ), onLater = ::finish, onSkipVersion = ::finish, currentVersion = "2.0.1",
+                            )
+                        }
                         else -> MainScaffold(main)
                     }
                 }
@@ -190,3 +193,24 @@ class DemoActivity : ComponentActivity() {
         (field.get(model) as MutableStateFlow<T>).value = value
     }
 }
+
+private val demoNotes = """
+# 有梧 2.0.2
+
+[GitHub 下载](https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk) | [第三方镜像下载](https://gh-proxy.com/https://github.com/f3ngka0/youwu/releases/download/v2.0.2/youwu-2.0.2.apk)
+
+## 扫码与饮水
+
+- 喝水和洗澡默认竖屏扫码，改善了液晶屏二维码的识别效果。
+- 饮水设备列表可单独滚动，扫码和手动绑定入口固定在底部。
+- 修复饮水机空闲时被误判为离线的问题。
+
+## 首次使用与更新
+
+- 跳过教务登录后直接进入首页，之后可在“我的”里登录。
+- 更新日志支持 Markdown。点下载按钮右侧的箭头，可改用镜像下载。
+
+## 安装说明
+
+支持 Android 8.0 及以上，通用安装包约 2.6 MB。与公开版 2.0.1 使用相同签名，可直接覆盖升级并保留本机数据。
+""".trimIndent()
